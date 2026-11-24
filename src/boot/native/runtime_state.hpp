@@ -769,6 +769,11 @@ struct State : JfgOriginalTimingFast {
   unsigned cutscene_chain_level=0,cutscene_chain_group=0,cutscene_chain_count=0;
 
   jfg::DayNightFogFrames daynight_fog_frames;
+  std::shared_ptr<const jfg::WeaponHudArt> weapon_hud_art;
+  bool weapon_hud_art_checked=false;
+  jfg::WeaponShortcutIdle weapon_shortcut_idle;
+  std::uint32_t favorite_control=0;
+  std::uint64_t favorite_vi=0;
   jfg::NativeCutscenePrompt cutscene_prompt{};
   std::unordered_map<std::uint32_t,jfg::NativeCutscenePrompt> cutscene_prompt_submissions;
 
@@ -776,6 +781,13 @@ struct State : JfgOriginalTimingFast {
   std::array<jfg::ModernControlsConfig,4> modern_controls{};
   std::array<jfg::ModernAimLatch,4> modern_aim_latch{};
   std::array<jfg::ModernScopeZoom,4> modern_scope_zoom{};
+  struct WeaponKeyState {
+    std::uint16_t held{};
+    std::uint8_t edge{}, pending{};
+    std::uint32_t actor{};
+    std::uint64_t vi{};
+  };
+  std::array<WeaponKeyState,4> weapon_keys{};
   std::array<std::uint8_t,4> modern_live_flags{};
   std::array<bool,4> modern_physical_neutral{true,true,true,true};
   std::array<jfg::ControllerReplaySample,4> pc_frames{};

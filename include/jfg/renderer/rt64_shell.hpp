@@ -1,4 +1,5 @@
 #pragma once
+#include "jfg/renderer/weapon_shortcut_hud.hpp"
 #include "jfg/renderer/game_layout.hpp"
 #include "jfg/renderer/graphics_api.hpp"
 
@@ -110,6 +111,7 @@ struct NativeCutscenePrompt {
     bool transition = false;
     float progress = 0.0f;
     unsigned width = 320U, height = 240U;
+    WeaponShortcutHud weapon_shortcuts{};
 };
 
 struct Rt64GraphicsTask {

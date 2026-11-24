@@ -27,9 +27,19 @@ disconnects the player without erasing them. Switching styles preserves both lay
 | Crouch | Ctrl | B / Circle |
 | Interact | E | X / Square |
 | Previous / next weapon | Wheel down / up | LB / RB; L1 / R1 |
+| Assign / recall a weapon favorite | Optional N64 D-pad bindings | D-pad up, right, down, left |
+| Select an owned weapon | Number row 1–9 | Four native favorites |
 | Sniper magnification | Middle mouse while scoped | Right-stick click while scoped |
 | Pause | Tab | Menu / Options |
 | Menu select / back | E / Q; right-click also goes back | A / B; Cross / Circle |
+
+### Weapon shortcuts in the development build
+
+On a Modern controller, move the stick to browse the pause menu. Open **Weapons**, highlight an owned weapon and press a D-pad direction once to assign it. Press that direction during play to equip it. The game saves four directions. Each character can recall the weapons they own.
+
+On a Modern keyboard, **1** selects Pistol, **2** Machine Gun, **3** Plasma Shotgun, **4** Sniper Rifle, **5** Shocker, **6** Flamethrower, **7** Tri-Rocket Launcher, **8** Homing Missiles and **9** Grenades. All 15 weapons and utility items have editable bindings. A key press for an unowned item leaves the equipped weapon alone. Press the key again after collecting it.
+
+**Graphics → Enhancements → Show weapon shortcuts** defaults to On. With a controller, the available assigned weapons surround a dark gray D-pad beneath the ammo panel. The left weapon lines up with the ammo panel’s left edge. Entering gameplay, changing an assignment or tapping the D-pad shows the shortcuts at full brightness for two seconds. They then fade to 40% over a third of a second. A tap also brightens the graphic when the weapon is already equipped. Cycling weapons fades the graphic while the native dropdown extends. A D-pad recall leaves the dropdown at rest. Keyboard and mouse use the original ammo panel with either setting.
 
 Use the input diagram or **Keys & buttons** to rebind. Five mouse buttons, wheel directions,
 keys, pad buttons, triggers and stick directions are supported. Release held inputs before capture;

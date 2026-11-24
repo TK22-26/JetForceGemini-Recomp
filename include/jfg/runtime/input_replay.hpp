@@ -7,6 +7,7 @@
 
 namespace jfg {
 
+inline constexpr char kInputReplayHeaderV9[] = "jfg-phase8-input-v9";
 inline constexpr char kInputReplayHeaderV8[] = "jfg-phase8-input-v8";
 inline constexpr char kInputReplayHeaderV7[] = "jfg-phase8-input-v7";
 inline constexpr char kInputReplayHeaderV6[] = "jfg-phase8-input-v6";
@@ -40,10 +41,15 @@ struct ControllerReplaySample {
     // kind 2=start, 3=saves, 4=save actions; target is one-based (0=no event).
     std::uint8_t menu_kind = 0, menu_target = 0;
 
+    // One-based native weapon ID on the keyboard press edge (zero for no request).
+    std::uint8_t weapon_request = 0;
+    // v9 distinguishes controller and keyboard HUDs even with camera input disabled.
+    std::uint8_t input_device = 0; // 0 unspecified, 1 controller, 2 keyboard
+
     bool operator==(const ControllerReplaySample&) const = default;
 
     [[nodiscard]] bool neutral() const noexcept {
-        return connected && buttons == 0U && stick_x == 0 && stick_y == 0 && pc_mode == 0 && look_x == 0 && look_y == 0 && modern_flags == 0 && menu_kind == 0 && menu_target == 0;
+        return connected && buttons == 0U && stick_x == 0 && stick_y == 0 && pc_mode == 0 && look_x == 0 && look_y == 0 && modern_flags == 0 && menu_kind == 0 && menu_target == 0 && weapon_request == 0;
     }
 };
 

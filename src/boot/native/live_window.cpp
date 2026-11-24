@@ -3,6 +3,7 @@
 #include "jfg/renderer/actor_lod_presentation.hpp"
 #include "jfg/renderer/fog_settings.hpp"
 #include "jfg/renderer/shadow_settings.hpp"
+#include "jfg/renderer/video_settings.hpp"
 #include <cstdlib>
 #include <future>
 namespace jfg::boot::native::detail {
@@ -129,6 +130,11 @@ LRESULT CALLBACK LiveRt64Window::window_proc(HWND window, UINT message,
   if (message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE) {
     self->capture_suspended_ = message == WM_ENTERSIZEMOVE;
     self->sync_mouse_capture();
+  }
+  if (message == WM_APP + 29 && wparam <= 1 &&
+      reinterpret_cast<HWND>(lparam) == GetAncestor(window, GA_ROOT)) {
+    jfg::show_controller_weapon_shortcuts.store(wparam != 0);
+    return 1;
   }
   if (message == WM_APP + 28 && wparam <= 1 &&
       reinterpret_cast<HWND>(lparam) == GetAncestor(window, GA_ROOT)) {

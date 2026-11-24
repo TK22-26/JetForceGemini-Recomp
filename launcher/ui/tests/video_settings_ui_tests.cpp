@@ -31,7 +31,7 @@ static void pointer(const char *id) {
     if(card=="video-card-mode"||card=="video-card-size"||card=="video-card-pause")tab="video-tab-display";
     else if(card=="video-card-api"||card=="video-card-vsync"||card=="video-card-blur")tab="video-tab-rendering";
     else if(card=="video-card-fps"||card=="video-card-cap")tab="video-tab-framerate";
-    else if(card=="video-card-fog"||card=="video-card-lod"||card=="video-card-shadows")tab="video-tab-enhance";
+    else if(card=="video-card-fog"||card=="video-card-lod"||card=="video-card-shadows"||card=="video-card-shortcuts")tab="video-tab-enhance";
     if(tab&&!parent->IsVisible(true)){click(tab);break;}
   }
   e->ScrollIntoView();
@@ -197,6 +197,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     demand(!ui.dirty(), "return to initial Reduced clears dirty state");
     jfg::frontend::VideoRequest request;
     demand(jfg::frontend::valid_video_request(request), "default blur protocol valid");
+    request.weapon_shortcuts = 2;
+    demand(!jfg::frontend::valid_video_request(request), "reject invalid shortcut HUD preference");
+    request.weapon_shortcuts = 1;
     request.shadows = 2;
     demand(!jfg::frontend::valid_video_request(request), "invalid shadow mode accepted");
     request.shadows = 0;
@@ -206,7 +209,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     demand(!jfg::frontend::valid_video_request(request), "reject pre-LOD protocol");
     request.version = 6;
     demand(!jfg::frontend::valid_video_request(request), "reject pre-API protocol");
-    request.version = 7; request.graphics_api = 3;
+    request.version = 8; request.graphics_api = 3;
     demand(!jfg::frontend::valid_video_request(request), "reject invalid API protocol");
     request.graphics_api = 0;
     request.blur = 3;
@@ -223,6 +226,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     pointer("video-apply");
     accepted();
     ui.running = true;
+    pointer("video-shortcuts-off");
+    demand(!ui.draft.rendering.weapon_shortcuts && ui.dirty(),"controller HUD toggle edits the draft");
+    pointer("video-shortcuts-on");
+    demand(ui.draft.rendering.weapon_shortcuts,"controller HUD can be enabled");
     pointer("video-lod-high");
     demand(ui.activeTab==3 && element("video-dirty-enhance")->IsVisible(true) &&
            !element("video-dirty-rendering")->IsVisible(true),

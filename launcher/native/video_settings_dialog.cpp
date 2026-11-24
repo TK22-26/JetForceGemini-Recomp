@@ -49,6 +49,7 @@ bool apply(HWND window, VideoDialogModel &model) {
       static_cast<unsigned>(selection(window, IDC_VIDEO_WINDOW_SIZE));
   candidate.pause_inactive =
       IsDlgButtonChecked(window, IDC_VIDEO_PAUSE) == BST_CHECKED;
+  candidate.rendering.weapon_shortcuts = IsDlgButtonChecked(window, IDC_VIDEO_WEAPON_SHORTCUTS) == BST_CHECKED;
   candidate.rendering.vsync =
       IsDlgButtonChecked(window, IDC_VIDEO_VSYNC) == BST_CHECKED;
   const int mode = selection(window, IDC_VIDEO_FRAME_MODE);
@@ -108,6 +109,7 @@ INT_PTR CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
     CheckDlgButton(window, IDC_VIDEO_PAUSE,
                    model->settings.pause_inactive ? BST_CHECKED
                                                   : BST_UNCHECKED);
+    CheckDlgButton(window, IDC_VIDEO_WEAPON_SHORTCUTS, model->settings.rendering.weapon_shortcuts ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(window, IDC_VIDEO_VSYNC,
                    model->settings.rendering.vsync ? BST_CHECKED
                                                    : BST_UNCHECKED);

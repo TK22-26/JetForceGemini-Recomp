@@ -606,9 +606,9 @@ int run_child(const char *path, const unsigned retrace_target,
     }
 #if defined(_WIN32)
     reload_controller_ports(state);
-    state.pc_record_extended=state.modern_controls_active;
+    state.pc_record_extended=state.modern_controls_active || (state.play_mode && !state.controller_config_path.empty());
 #endif
-    state.input_record << (state.pc_record_extended?jfg::kInputReplayHeaderV8:jfg::kInputReplayHeader) << '\n';
+    state.input_record << (state.pc_record_extended?jfg::kInputReplayHeaderV9:jfg::kInputReplayHeader) << '\n';
   }
   if (!state.retrace_hash_path.empty()) {
     state.retrace_hash_trace.open(state.retrace_hash_path,

@@ -38,8 +38,9 @@ template <typename Value>
     const bool has_menu,
     const bool has_pause_menu,
     const bool has_options,
+    const bool has_weapons,
     InputReplayEvent& output) noexcept {
-    std::array<std::string_view, 12U> fields{};
+    std::array<std::string_view, 14U> fields{};
     std::size_t field = 0U;
     std::size_t start = 0U;
     for (std::size_t index = 0U; index <= line.size(); ++index) {
@@ -52,7 +53,7 @@ template <typename Value>
         fields[field++] = line.substr(start, index - start);
         start = index + 1U;
     }
-    const std::size_t expected_fields = has_menu ? 12U : has_actions ? 10U : has_pc ? 9U : has_connection ? 6U : 5U;
+    const std::size_t expected_fields = has_weapons ? 14U : has_menu ? 12U : has_actions ? 10U : has_pc ? 9U : has_connection ? 6U : 5U;
     if (field != expected_fields) {
         return false;
     }
@@ -93,6 +94,12 @@ template <typename Value>
         (menu_kind!=0 && (((menu_kind<2 || menu_kind>(has_pause_menu?5U:4U)) && !(has_options && menu_kind==8)) ||
           menu_target>(menu_kind==2?3U:menu_kind==3?6U:menu_kind==5?9U:menu_kind==8?8U:1U))) ||
         (!connected && menu_kind!=0)))return false;
+    unsigned weapon=0,device=0;
+    if(has_weapons && (!parse_integer(fields[12],weapon) || weapon>15U ||
+        !parse_integer(fields[13],device) || device>2U || (!connected && device) || (weapon && (device!=2 || output.end_retrace-output.first_retrace!=1)) ||
+        (weapon && (!connected || !(modern_flags&0x80U) || menu_kind))))return false;
+    output.sample.input_device=static_cast<std::uint8_t>(has_weapons?device:mode==3 || mode==1?2:mode==5 || mode==2?1:0);
+    output.sample.weapon_request=static_cast<std::uint8_t>(weapon);
     output.sample.menu_kind=static_cast<std::uint8_t>(menu_kind);
     output.sample.menu_target=static_cast<std::uint8_t>(menu_target);
     output.sample.modern_flags=static_cast<std::uint8_t>(modern_flags);
@@ -131,7 +138,8 @@ InputReplayError DeterministicInputReplay::load(
     if (!line.empty() && line.back() == '\r') {
         line.pop_back();
     }
-    const bool has_options = line == kInputReplayHeaderV8;
+    const bool has_weapons = line == kInputReplayHeaderV9;
+    const bool has_options = has_weapons || line == kInputReplayHeaderV8;
     const bool has_pause_menu = has_options || line == kInputReplayHeaderV7;
     const bool has_menu = has_pause_menu || line == kInputReplayHeaderV6;
     const bool has_actions = has_menu || line == kInputReplayHeaderV5;
@@ -150,7 +158,7 @@ InputReplayError DeterministicInputReplay::load(
             return InputReplayError::invalid_record;
         }
         InputReplayEvent event;
-        if (!parse_record(line, has_connection, has_pc, precise_stick, has_actions, has_menu, has_pause_menu, has_options, event)) {
+        if (!parse_record(line, has_connection, has_pc, precise_stick, has_actions, has_menu, has_pause_menu, has_options, has_weapons, event)) {
             return InputReplayError::invalid_record;
         }
         if (!parsed.empty() && event.first_retrace < parsed.back().end_retrace) {

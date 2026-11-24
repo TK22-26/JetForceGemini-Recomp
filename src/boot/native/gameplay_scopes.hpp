@@ -1,5 +1,8 @@
 #pragma once
 #include "runtime_services.hpp"
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+#include "weapon_hud_scope.hpp"
+#endif
 namespace jfg::boot::native::detail {
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 class ModernAirAimPresentationScope {
@@ -312,6 +315,8 @@ public:
 class ModernGuestTableScope {
   State& state_;
   State::ModernRollUpdate saved_roll_{};
+  std::uint32_t request_address_=0, inventory_=0;
+  std::uint8_t previous_=0, requested_=0;
   hle::GuestMemory memory_;
   bool active_=false;
 public:
@@ -329,6 +334,23 @@ public:
     for(std::size_t i=0;i<9;++i)
       if(ram.u32(game_data("globals.normalControlTable")+static_cast<std::uint32_t>(i*4))!=jfg::kNormalGuestTable[i] ||
          ram.u32(game_data("globals.expertControlTable")+static_cast<std::uint32_t>(i*4))!=jfg::kExpertGuestTable[i])return;
+    auto& keys=state.weapon_keys[port];
+    if(keys.pending && keys.actor==actor && state.vi_retraces-keys.vi<=6U) {
+      inventory_=jfg::mod::pc_player_inventory(ram,control);
+      if(inventory_) {
+        previous_=ram.u8(inventory_+game_member("layout.saveCharacter.selectedWeapon"));
+        requested_=keys.pending-1U;
+        // Native boy/girl/dog control consumes this byte under its own equip restrictions.
+        if(requested_<15U && requested_!=previous_ &&
+           (ram.u16(inventory_+game_member("layout.saveCharacter.weapons"))&(1U<<requested_)) &&
+           ram.u8(control+game_member("layout.playerControl.weaponRequest"))==previous_) {
+          request_address_=control+game_member("layout.playerControl.weaponRequest");
+          ram.put8(request_address_,requested_);
+        }
+        state.gameplay_trace.event("weapon-key-request",{state.vi_retraces,actor,previous_,requested_,request_address_});
+      }
+    }
+    keys.pending=0;
     active_=true;
     saved_roll_=state.modern_roll_update;
     const auto& frame=state.pc_frames[port];
@@ -341,6 +363,13 @@ public:
   }
   ~ModernGuestTableScope() {
     if(!active_)return;
+    if(request_address_) {
+      NativeGameMemory ram({state_.rdram,kRdramSize});
+      const auto selected=ram.u8(inventory_+game_member("layout.saveCharacter.selectedWeapon"));
+      if(selected!=requested_ && ram.u8(request_address_)==requested_)
+        ram.put8(request_address_,previous_);
+      state_.gameplay_trace.event("weapon-key-result",{state_.vi_retraces,previous_,requested_,selected});
+    }
     state_.modern_roll_update=saved_roll_;
     for(std::size_t i=0;i<9;++i) {
       (void)memory_.write_u32(game_data("globals.normalControlTable")+static_cast<std::uint32_t>(i*4),jfg::kNormalGuestTable[i]);

@@ -3026,6 +3026,40 @@
           "body_sha256": "d9861d59a84ecbab8fcb5f3207f7e18523bb0a7e27679a96fea0d374fff27bdd",
           "body_size": 1100,
           "entry_offset": 0
+        },
+        "owner.weaponShortcut.vela": {
+          "section_kind": "overlay",
+          "overlay_slot": 15,
+          "body_sha256": "7ac53533f1a8028a4cc241fa111b52a4730b0e139a61a3addc233060e5afd399",
+          "body_size": 7064,
+          "entry_offset": 0
+        },
+        "owner.weaponShortcut.juno": {
+          "section_kind": "overlay",
+          "overlay_slot": 16,
+          "body_sha256": "a71a0326bb4e781b92b7037f111859c96f780f504c95bc1b402eb9198297f67c",
+          "body_size": 6752,
+          "entry_offset": 0
+        },
+        "owner.weaponShortcut.lupus": {
+          "section_kind": "overlay",
+          "overlay_slot": 17,
+          "body_sha256": "6b3e8f15f352093852ed4d6daf7502bcf7caef6e2246bbd3f83713b1c5d58444",
+          "body_size": 6544,
+          "entry_offset": 0
+        },
+        "game.controlSelectWeapon": {
+          "section_kind": "main",
+          "body_sha256": "46c42165e31efb35e0e4c115cfd39f5a093625d425b4d9a6620be85576559b58",
+          "body_size": 248,
+          "entry_offset": 0
+        },
+        "overlay.hud.weaponBannerUpdate": {
+          "section_kind": "overlay",
+          "overlay_slot": 14,
+          "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
+          "body_size": 564,
+          "entry_offset": 0
         }
       },
       "data": {
@@ -4855,6 +4889,14 @@
           "size": 28,
           "alignment": 4,
           "writable": false
+        },
+        "hud.weaponBannerPosition": {
+          "source": "overlay.hud.weaponBannerUpdate",
+          "size": 4,
+          "alignment": 4,
+          "writable": false,
+          "relocation_offset": 344,
+          "target_slot": 0
         }
       },
       "runlink_abi": {
@@ -6398,6 +6440,30 @@
         "render.keyboard.key_draw": {
           "source": "owner.renderer.keyboard",
           "instruction_offset": 9996
+        },
+        "weaponShortcut.vela.return": {
+          "source": "owner.weaponShortcut.vela",
+          "instruction_offset": 3808
+        },
+        "weaponShortcut.juno.return": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3868
+        },
+        "layout.saveGame.weaponShortcuts": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3848
+        },
+        "layout.playerControl.weaponRequest": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3652
+        },
+        "weaponShortcut.lupus.return": {
+          "source": "owner.weaponShortcut.lupus",
+          "instruction_offset": 3248
+        },
+        "layout.playerControl.weaponBannerFlags": {
+          "source": "game.controlSelectWeapon",
+          "instruction_offset": 140
         }
       }
     },
@@ -9424,6 +9490,40 @@
           "body_sha256": "40660162ceb2b0fff33f4603a8a972cb30a49bbcbd959476ecb3273b8afd91a4",
           "body_size": 1100,
           "entry_offset": 0
+        },
+        "owner.weaponShortcut.vela": {
+          "section_kind": "overlay",
+          "overlay_slot": 15,
+          "body_sha256": "8aa87ed2b936df6e08573c68a2b214f7e4d04ac66541a863ee2069e251bc78e8",
+          "body_size": 7128,
+          "entry_offset": 0
+        },
+        "owner.weaponShortcut.juno": {
+          "section_kind": "overlay",
+          "overlay_slot": 16,
+          "body_sha256": "15b9a8c4964f3405796f8621ca56751d35d3195ca9c4fa56a18a1df6f7e6e908",
+          "body_size": 6816,
+          "entry_offset": 0
+        },
+        "owner.weaponShortcut.lupus": {
+          "section_kind": "overlay",
+          "overlay_slot": 17,
+          "body_sha256": "4dd216713560b65ad370d00295c1e25d9efde168adf50e922d79478231a6f58f",
+          "body_size": 6572,
+          "entry_offset": 0
+        },
+        "game.controlSelectWeapon": {
+          "section_kind": "main",
+          "body_sha256": "bc1fbc74d21b188748ab35d696375c30eb9fdd5fa63354b269cbb799b7c1f809",
+          "body_size": 248,
+          "entry_offset": 0
+        },
+        "overlay.hud.weaponBannerUpdate": {
+          "section_kind": "overlay",
+          "overlay_slot": 14,
+          "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
+          "body_size": 564,
+          "entry_offset": 0
         }
       },
       "data": {
@@ -11253,6 +11353,14 @@
           "size": 28,
           "alignment": 4,
           "writable": false
+        },
+        "hud.weaponBannerPosition": {
+          "source": "overlay.hud.weaponBannerUpdate",
+          "size": 4,
+          "alignment": 4,
+          "writable": false,
+          "relocation_offset": 344,
+          "target_slot": 0
         }
       },
       "runlink_abi": {
@@ -12796,6 +12904,30 @@
         "render.keyboard.key_draw": {
           "source": "owner.renderer.keyboard",
           "instruction_offset": 9996
+        },
+        "weaponShortcut.vela.return": {
+          "source": "owner.weaponShortcut.vela",
+          "instruction_offset": 3872
+        },
+        "weaponShortcut.juno.return": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3932
+        },
+        "layout.saveGame.weaponShortcuts": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3912
+        },
+        "layout.playerControl.weaponRequest": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3716
+        },
+        "weaponShortcut.lupus.return": {
+          "source": "owner.weaponShortcut.lupus",
+          "instruction_offset": 3276
+        },
+        "layout.playerControl.weaponBannerFlags": {
+          "source": "game.controlSelectWeapon",
+          "instruction_offset": 140
         }
       }
     },
@@ -15822,6 +15954,40 @@
           "body_sha256": "f52e64bc383ca9774f9afb88b21b53e6cff13503abfc23290c54230ebac94ea5",
           "body_size": 1100,
           "entry_offset": 0
+        },
+        "owner.weaponShortcut.vela": {
+          "section_kind": "overlay",
+          "overlay_slot": 15,
+          "body_sha256": "b23e9bae2b7b7dd6851ee30c605f34ec053e82ddb33136819488cb8e641b28b2",
+          "body_size": 7128,
+          "entry_offset": 0
+        },
+        "owner.weaponShortcut.juno": {
+          "section_kind": "overlay",
+          "overlay_slot": 16,
+          "body_sha256": "d3710e1142a9fbaea38840f7be23973567158acc2cbeef52c2d98271995a6b5a",
+          "body_size": 6816,
+          "entry_offset": 0
+        },
+        "owner.weaponShortcut.lupus": {
+          "section_kind": "overlay",
+          "overlay_slot": 17,
+          "body_sha256": "63627032d225b8135adfb170339d68dac962fca95eb64205be57071e2e44e4bc",
+          "body_size": 6568,
+          "entry_offset": 0
+        },
+        "game.controlSelectWeapon": {
+          "section_kind": "main",
+          "body_sha256": "4b47b818ccf9098f9ca077668332dda42fdb3c592c686fc9492f48e26a88f5ec",
+          "body_size": 248,
+          "entry_offset": 0
+        },
+        "overlay.hud.weaponBannerUpdate": {
+          "section_kind": "overlay",
+          "overlay_slot": 14,
+          "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
+          "body_size": 564,
+          "entry_offset": 0
         }
       },
       "data": {
@@ -17651,6 +17817,14 @@
           "size": 28,
           "alignment": 4,
           "writable": false
+        },
+        "hud.weaponBannerPosition": {
+          "source": "overlay.hud.weaponBannerUpdate",
+          "size": 4,
+          "alignment": 4,
+          "writable": false,
+          "relocation_offset": 344,
+          "target_slot": 0
         }
       },
       "runlink_abi": {
@@ -19194,6 +19368,30 @@
         "render.keyboard.key_draw": {
           "source": "owner.renderer.keyboard",
           "instruction_offset": 10064
+        },
+        "weaponShortcut.vela.return": {
+          "source": "owner.weaponShortcut.vela",
+          "instruction_offset": 3872
+        },
+        "weaponShortcut.juno.return": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3932
+        },
+        "layout.saveGame.weaponShortcuts": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3912
+        },
+        "layout.playerControl.weaponRequest": {
+          "source": "owner.weaponShortcut.juno",
+          "instruction_offset": 3716
+        },
+        "weaponShortcut.lupus.return": {
+          "source": "owner.weaponShortcut.lupus",
+          "instruction_offset": 3272
+        },
+        "layout.playerControl.weaponBannerFlags": {
+          "source": "game.controlSelectWeapon",
+          "instruction_offset": 140
         }
       }
     }

@@ -30,7 +30,7 @@ struct Ui final : Rml::EventListener {
            (a.mode != jfg::FrameRateMode::custom || a.fps == b.fps);
   }
   bool dirty() const {
-    return draft.shadows != saved.shadows || draft.actor_lod != saved.actor_lod || draft.fullscreen != saved.fullscreen ||
+    return draft.rendering.weapon_shortcuts != saved.rendering.weapon_shortcuts || draft.shadows != saved.shadows || draft.actor_lod != saved.actor_lod || draft.fullscreen != saved.fullscreen ||
            draft.window_size != saved.window_size ||
            draft.pause_inactive != saved.pause_inactive ||
            !sameRender(draft.rendering, saved.rendering) ||
@@ -67,6 +67,7 @@ struct Ui final : Rml::EventListener {
         return false;
       jfg::frontend::VideoRequest request;
       request.actor_lod=candidate.actor_lod==jfg::ActorLod::high?1U:0U;
+      request.weapon_shortcuts=candidate.rendering.weapon_shortcuts;
       request.shadows=candidate.shadows==jfg::ShadowQuality::enhanced?1U:0U;
       request.mode = static_cast<unsigned>(candidate.rendering.mode);
       request.fps = candidate.rendering.fps;
@@ -106,6 +107,8 @@ struct Ui final : Rml::EventListener {
     auto *api = static_cast<Rml::ElementFormControlSelect *>(el("video-api"));
     api->SetValue(std::string(jfg::graphics_api_name(draft.rendering.graphics_api)));
     api->SetDisabled(failedLoad);
+    selected("video-shortcuts-on",draft.rendering.weapon_shortcuts);
+    selected("video-shortcuts-off",!draft.rendering.weapon_shortcuts);
     selected("video-shadow-original",draft.shadows==jfg::ShadowQuality::original);
     selected("video-shadow-enhanced",draft.shadows==jfg::ShadowQuality::enhanced);
     selected("video-lod-original",draft.actor_lod==jfg::ActorLod::original);
@@ -187,6 +190,7 @@ struct Ui final : Rml::EventListener {
       {"vsync",1,"vsync v-sync vertical sync display tearing refresh"},
       {"lod",3,"actor lod level detail high original distance models graphics"},
       {"blur",1,"motion blur trails ghosting sickness nausea"},
+      {"shortcuts",3,"show weapon shortcuts controller d-pad favorites hud"},
       {"shadows",3,"shadows original enhanced soft smooth character lighting"},
       {"fps",2,"frame rate framerate fps original custom unlimited smooth cap"},
       {"cap",2,"frame rate cap fps limit 60 120 144 165 240 360 1000"},
@@ -213,7 +217,7 @@ struct Ui final : Rml::EventListener {
     const bool changed[]={draft.fullscreen!=saved.fullscreen||draft.window_size!=saved.window_size||draft.pause_inactive!=saved.pause_inactive,
       draft.rendering.graphics_api!=saved.rendering.graphics_api||draft.rendering.vsync!=saved.rendering.vsync||draft.rendering.blur!=saved.rendering.blur,
       draft.rendering.mode!=saved.rendering.mode||fpsText!=std::to_string(saved.rendering.fps),
-      draft.rendering.fog_percent!=saved.rendering.fog_percent||draft.actor_lod!=saved.actor_lod||draft.shadows!=saved.shadows};
+      draft.rendering.fog_percent!=saved.rendering.fog_percent||draft.actor_lod!=saved.actor_lod||draft.shadows!=saved.shadows||draft.rendering.weapon_shortcuts!=saved.rendering.weapon_shortcuts};
     for(unsigned i=0;i<4;++i) {
       auto* tab=el((std::string("video-tab-")+names[i]).c_str());
       tab->SetClass("selected",!searching&&activeTab==i);
@@ -319,6 +323,8 @@ struct Ui final : Rml::EventListener {
       draft.actor_lod=jfg::ActorLod::original;
     else if (id == "video-lod-high")
       draft.actor_lod=jfg::ActorLod::high;
+    else if (id == "video-shortcuts-on" || id == "video-shortcuts-off")
+      draft.rendering.weapon_shortcuts=id=="video-shortcuts-on";
     else if (id == "video-shadow-original")
       draft.shadows=jfg::ShadowQuality::original;
     else if (id == "video-shadow-enhanced")

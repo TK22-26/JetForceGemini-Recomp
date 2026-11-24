@@ -2452,10 +2452,10 @@ void set_blur_env_color(RT64::State* state, RT64::DisplayList** dl) {
 // The generated button is a small native RGBA16 texture. Upload through RT64's
 // ordinary TMEM decoder, while preserving game TMEM and guest memory. Only the
 // explicitly added HUD rectangle receives this texture; no host overlay exists.
-void draw_native_skip_texture(RT64::State* state, const NativeCutscenePrompt& prompt,
+void draw_native_hud_texture(RT64::State* state, const NativeCutscenePrompt& prompt,
     std::span<const std::uint16_t> pixels, unsigned texture_width, unsigned texture_height,
     int left, int top, int display_width, int display_height,
-    std::uint8_t format=G_IM_FMT_RGBA, std::uint8_t size=G_IM_SIZ_16b) {
+    std::uint8_t format=G_IM_FMT_RGBA, std::uint8_t size=G_IM_SIZ_16b, std::uint8_t opacity=255) {
     auto& rdp=*state->rdp;
     auto& workload=state->ext.workloadQueue->workloads[state->ext.workloadQueue->writeCursor];
     state->flush(); // Complete the preceding game's draw before changing tile state.
@@ -2491,7 +2491,16 @@ void draw_native_skip_texture(RT64::State* state, const NativeCutscenePrompt& pr
     rdp.setTileReplacementHash(tile_index,hash);
     // G_CC_DECALRGBA, one-cycle bilerp, standard translucent surface blending.
     // RT64 stores the native command low word in the upper uint32.
-    rdp.setCombine(0xFFFCF27900FFFFFFULL);
+    if(opacity==255) {
+        rdp.setCombine(0xFFFCF27900FFFFFFULL);
+    } else {
+        // Preserve decal RGB. Both alpha cycles compute (TEXEL0 - 0) * PRIMITIVE + 0.
+        constexpr unsigned high=(0x00FFFFFFU & ~((7U<<12)|(7U<<9)))|(1U<<12)|(3U<<9);
+        constexpr unsigned low=(0xFFFCF279U & ~((7U<<21)|(7U<<18)|(7U<<9)|7U))|
+            (1U<<21)|(3U<<18)|(7U<<9)|7U;
+        rdp.setPrimColor(0,0,0xFFFFFF00U|opacity);
+        rdp.setCombine((std::uint64_t(low)<<32)|high);
+    }
     rdp.setOtherMode(0x000020F0U,0x00504240U);
     rdp.setScissor(0,0,0,prompt.width*4U,prompt.height*4U,RT64::ExtendedAlignment{});
     const auto before=workload.drawData.callTiles.size();
@@ -2546,36 +2555,70 @@ std::array<std::uint16_t,2048> native_skip_ring(float progress) {
     return packed;
 }
 
+void draw_weapon_shortcuts(RT64::State* state,const NativeCutscenePrompt& prompt) {
+    const auto& hud=prompt.weapon_shortcuts;
+    if(!hud.art || !hud.opacity)return;
+    const int scale=prompt.width>=512?2:1;
+    const float center_x = weapon_pad_center_x(hud);
+    const auto draw = [&](std::span<const std::uint16_t> pixels, unsigned texture_width,
+                          unsigned texture_height, const WeaponHudRect& rect) {
+        // Convert the four edges to quarter-pixel RDP coordinates only after
+        // applying the canvas aspect. The pad and icons share one local origin.
+        const auto x = [&](float offset) {
+            return static_cast<int>(std::lround((center_x + offset * hud.horizontal_scale) * 4 * scale));
+        };
+        const auto y = [&](float offset) {
+            return static_cast<int>(std::lround((weapon_pad_y + offset) * 4 * scale));
+        };
+        const int left = x(rect.x), top = y(rect.y);
+        draw_native_hud_texture(state, prompt, pixels, texture_width, texture_height, left, top,
+            x(rect.x + rect.width) - left, y(rect.y + rect.height) - top,
+            G_IM_FMT_RGBA, G_IM_SIZ_16b, hud.opacity);
+    };
+
+    constexpr float half = weapon_pad_size / 2.0f;
+    draw(controller_dpad_texture(), 40, 40, {-half, -half, weapon_pad_size, weapon_pad_size});
+    for (unsigned slot = 0; slot < hud.slots.size(); ++slot) {
+        const auto id = hud.slots[slot];
+        if (id >= hud.art->size()) continue;
+        const auto& icon = (*hud.art)[id];
+        if (!icon.pixels.empty())
+            draw(icon.pixels, icon.width, icon.height, weapon_slot_rect(icon, slot));
+    }
+}
+
 // This is an extra native N64 HUD display list, decoded through the same GBI
 // functions as the game. It allocates no guest RAM and is never a host overlay.
 void draw_cutscene_prompt(Context& context, RT64::State* state) {
     const auto& prompt=context.cutscene_prompt;
     auto& rdp=*state->rdp;
-    if((!prompt.visible && !prompt.transition) || context.cutscene_prompt_drawn ||
+    if((!prompt.visible && !prompt.transition && !prompt.weapon_shortcuts.opacity) || context.cutscene_prompt_drawn ||
        rdp.colorImage.fmt!=G_IM_FMT_RGBA || rdp.colorImage.siz!=G_IM_SIZ_16b ||
        rdp.colorImage.width!=prompt.width ||
        rdp.fillColorStackSize>=RDP_EXTENDED_STACK_SIZE-1 ||
          rdp.primColorStackSize>=RDP_EXTENDED_STACK_SIZE-1 ||
          rdp.colorCombinerStackSize>=RDP_EXTENDED_STACK_SIZE-1 ||
        rdp.scissorStackSize>=RDP_EXTENDED_STACK_SIZE-1)return;
-    const auto commands=prompt.transition ? cutscene_transition_gbi(prompt.width,prompt.height)
-          : cutscene_skip_gbi(prompt.width,prompt.height,0.0f,true);
-    if(commands.empty())return;
+    std::vector<SkipGbiCommand> commands;
+    if(prompt.transition)commands=cutscene_transition_gbi(prompt.width,prompt.height);
+    else if(prompt.visible)commands=cutscene_skip_gbi(prompt.width,prompt.height,0.0f,true);
+    if(commands.empty() && !prompt.weapon_shortcuts.opacity)return;
     const auto modes=rdp.otherMode;
     rdp.pushFillColor();rdp.pushScissor();rdp.pushPrimColor();rdp.pushCombine();
-    if(!prompt.transition) {
+    if(!prompt.transition && !prompt.visible)draw_weapon_shortcuts(state,prompt);
+    if(!prompt.transition && prompt.visible) {
         const int scale=prompt.width>=512?2:1;
         const int cx=(static_cast<int>(prompt.width)-49*scale)*4;
         const int cy=(static_cast<int>(prompt.height)-14*scale)*4;
         const int diameter=36*scale;
         if(prompt.progress>0.0f) {
             const auto ring=native_skip_ring(prompt.progress);
-            draw_native_skip_texture(state,prompt,ring,64,64,
+            draw_native_hud_texture(state,prompt,ring,64,64,
                 cx-24*scale,cy-24*scale,48*scale,48*scale,G_IM_FMT_IA,G_IM_SIZ_8b);
         }
-        draw_native_skip_texture(state,prompt,cutscene_skip_button_rgba16,32,32,
+        draw_native_hud_texture(state,prompt,cutscene_skip_button_rgba16,32,32,
             cx-diameter/2,cy-diameter/2,diameter,diameter);
-        draw_native_skip_texture(state,prompt,cutscene_skip_label_rgba16,64,24,
+        draw_native_hud_texture(state,prompt,cutscene_skip_label_rgba16,64,24,
             cx+33*scale,cy-15*scale,90*scale,30*scale);
     }
     for(const auto words:commands) {

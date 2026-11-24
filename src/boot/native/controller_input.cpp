@@ -618,12 +618,11 @@ void sample_controller_ports(State &state,bool discover_sdl) {
        (device==-3 || (device>=0 && available[static_cast<std::size_t>(device)]))) {
       const auto &config=state.modern_controls[p];
       auto input=device==-3?jfg::sample_modern_keyboard(config,[&](int key) {
-          if(state.guest_menu.kind!=jfg::GuestMenuKind::none &&
-             !jfg::modern_menu_key_allowed(config,key,state.guest_menu.kind==jfg::GuestMenuKind::floyd_pause))return false;
           return key>=256?state.pc_wheel_key==key:host_key_down(state,key);
-        }):jfg::sample_modern_pad(config,hardware[static_cast<std::size_t>(device)]);
+        },state.guest_menu.kind!=jfg::GuestMenuKind::none,
+          state.guest_menu.kind==jfg::GuestMenuKind::floyd_pause):jfg::sample_modern_pad(config,hardware[static_cast<std::size_t>(device)]);
       state.modern_physical_neutral[p]=input.physically_neutral;
-      if(p==0)state.cutscene_physical_actions=input.held;
+      if(p==0)state.cutscene_physical_actions=static_cast<std::uint32_t>(input.held);
       const auto actor=jfg::mod::pc_player_for_port(pc_memory,static_cast<unsigned>(p));
       const auto floyd=jfg::mod::pc_floyd_context(pc_memory);
       const bool flying=floyd && floyd.port==p;
@@ -635,6 +634,11 @@ void sample_controller_ports(State &state,bool discover_sdl) {
       const bool menu=!racing && (game_view(pc_memory).u8(game_data_ref("globals.pauseActive"))!=0 ||
         !(flying || boss || jfg::mod::pc_gameplay_active(pc_memory,actor)) ||
         jfg::mod::scripted_camera_active(pc_memory,actor));
+      auto& keys=state.weapon_keys[p];
+      const bool equip_enabled=device==-3 && !menu && !racing && !flying &&
+          !state.pc_input_blocked && state.pc_device_ready[p];
+      const auto pressed=jfg::modern_weapon_press(input.held,keys.held,equip_enabled);
+      if(!equip_enabled || pressed)keys.edge=pressed;
       state.modern_aim_latch[p].apply(input,config.aim_toggle,
         !menu && !state.pc_input_blocked && state.pc_device_ready[p]);
       sample=racing && !menu ? jfg::map_modern_race_actions(input) : flying && !menu ? jfg::map_modern_floyd_actions(input,floyd.mission,device==-3,config.pad_floyd_flight_invert_y) :
@@ -653,6 +657,7 @@ void sample_controller_ports(State &state,bool discover_sdl) {
         flying?jfg::PcStickLookShape::square:jfg::PcStickLookShape::radial);
       continue;
     }
+    state.weapon_keys[p]={};
     if (device == -3) {
       sample = sample_keyboard_port(state,p);
       continue;
@@ -960,6 +965,7 @@ void sample_live_controller(State &state) noexcept {
           : state.input_replay.sample_at(state.vi_retraces);
     }
     if(state.modern_controls_active)state.pc_frames[0]=replay;
+    else state.pc_frames[0].input_device=replay.input_device;
     menu_kind=replay.menu_kind;menu_target=replay.menu_target;
     connected = replay.connected;
     buttons = replay.buttons;
@@ -1249,6 +1255,29 @@ void sample_live_controller(State &state) noexcept {
   state.latched_controller_buttons = buttons;
   state.latched_controller_stick_x = static_cast<std::int8_t>(stick_x);
   state.latched_controller_stick_y = static_cast<std::int8_t>(stick_y);
+  for(std::size_t p=0;p<state.weapon_keys.size();++p) {
+    auto& keys=state.weapon_keys[p];auto& frame=state.pc_frames[p];
+    if(!state.input_replay_loaded) {
+      frame.input_device=state.controller_ports.samples[p].connected ?
+          (state.pc_devices[p]==-3?2U:state.pc_devices[p]>=0?1U:0U):0U;
+      frame.weapon_request=keys.edge;
+      keys.edge=0;
+    }
+    const auto actor=jfg::mod::pc_player_for_port(pc_memory,static_cast<unsigned>(p));
+    if (p == 0) {
+      const bool shortcut_gameplay = frame.input_device == 1 && connected && actor &&
+          jfg::show_controller_weapon_shortcuts.load(std::memory_order_relaxed) &&
+          game_view(pc_memory).u8(game_data_ref("globals.frontendMode")) == 16 &&
+          !game_view(pc_memory).u8(game_data_ref("globals.pauseActive"));
+      state.weapon_shortcut_idle.sample_input(state.vi_retraces, buttons, shortcut_gameplay);
+    }
+    if(!actor || state.pc_input_blocked || !actions[p] || menu_kind ||
+       !(frame.modern_flags&jfg::kModernActionsFlag) || (p==0 && !connected)) {
+      frame.weapon_request=keys.pending=0;
+    } else if(frame.weapon_request) {
+      keys.pending=frame.weapon_request;keys.actor=actor;keys.vi=state.vi_retraces;
+    }
+  }
   sync_pc_rumble(state);
   trace_phase9_event(state, "input-poll", state.controller_samples);
   // Record the effective packet and separate look channel, including an
@@ -1260,7 +1289,7 @@ void sample_live_controller(State &state) noexcept {
                        << stick_y;
     if(state.pc_record_extended) {
       const auto &pc=state.pc_frames[0];
-      state.input_record << ',' << int(pc.pc_mode) << ',' << pc.look_x << ',' << pc.look_y << ',' << int(pc.modern_flags) << ',' << int(menu_kind) << ',' << int(menu_target);
+      state.input_record << ',' << int(pc.pc_mode) << ',' << pc.look_x << ',' << pc.look_y << ',' << int(pc.modern_flags) << ',' << int(menu_kind) << ',' << int(menu_target) << ',' << int(pc.weapon_request) << ',' << int(connected ? pc.input_device : 0);
     }
     state.input_record << '\n';
   }

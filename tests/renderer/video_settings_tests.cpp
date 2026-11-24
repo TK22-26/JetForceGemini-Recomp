@@ -1,6 +1,7 @@
 #include "jfg/renderer/frame_diagnostics_state.hpp"
 #include "jfg/renderer/presentation_policy.hpp"
 #include "jfg/renderer/video_settings.hpp"
+#include "jfg/renderer/weapon_shortcut_hud.hpp"
 #include "jfg/renderer/renderer_diagnostics.hpp"
 #include <iostream>
 #include "jfg/renderer/actor_lod_settings.hpp"
@@ -38,6 +39,60 @@ int main() {
                        "version=1\nactor_lod=high\nactor_lod=original\n"})
     check(!jfg::parse_actor_lod(bad));
   jfg::configure_actor_lod(jfg::ActorLod::original);
+  const std::string base="version=1\nmode=original\nfps=60\nvsync=1\n";
+  check(jfg::parse_video_settings(base)->weapon_shortcuts);
+  auto shortcuts=jfg::VideoSettings{};shortcuts.weapon_shortcuts=false;
+  check(!jfg::parse_video_settings(jfg::serialize_video_settings(shortcuts))->weapon_shortcuts);
+  check(!jfg::parse_video_settings(base+"weapon_shortcuts=2\n"));
+  check(!jfg::parse_video_settings(base+"weapon_shortcuts=0\nweapon_shortcuts=1\n"));
+  check(jfg::weapon_shortcut_opacity(46)==255 && jfg::weapon_shortcut_opacity(-30)==0);
+  check(jfg::weapon_shortcut_opacity(37)>jfg::weapon_shortcut_opacity(30));
+  const auto& pad=jfg::controller_dpad_texture();
+  check(!pad[0] && pad[20*40+20] && pad[20*40+20]!=pad[20*40+25]);
+  // Include transparent texels on all sides. The same opaque edge gap must
+  // survive changing the width and height of the assigned weapon.
+  for (auto ink : {jfg::WeaponIconBounds{1, 1, 30, 21}, jfg::WeaponIconBounds{8, 6, 20, 17}}) {
+    jfg::WeaponHudIcon sprite{32, 22, {}, ink};
+    const float edge = jfg::weapon_pad_ink_radius + jfg::weapon_slot_gap;
+    const auto up = jfg::weapon_slot_rect(sprite, 0), right = jfg::weapon_slot_rect(sprite, 1);
+    const auto down = jfg::weapon_slot_rect(sprite, 2), left = jfg::weapon_slot_rect(sprite, 3);
+    const float scale = up.width / sprite.width;
+    check(std::abs(up.y + ink.bottom * scale + edge) < 0.001f);
+    check(std::abs(right.x + ink.left * scale - edge) < 0.001f);
+    check(std::abs(down.y + ink.top * scale - edge) < 0.001f);
+    check(std::abs(left.x + ink.right * scale + edge) < 0.001f);
+    check(std::abs(up.x + (ink.left + ink.right) * scale / 2.0f) < 0.001f);
+    check(std::abs(right.y + (ink.top + ink.bottom) * scale / 2.0f) < 0.001f);
+    check(jfg::weapon_pad_y + up.y + ink.top * scale >= 83.0f);
+  }
+  check(jfg::weapon_slot_gap == 2.5f);
+  auto art = std::make_shared<jfg::WeaponHudArt>();
+  (*art)[0] = {32, 22, {}, {0, 0, 29, 22}};
+  for (float aspect : {1.0f, 0.75f}) {
+    jfg::WeaponShortcutHud hud{art, {0, 0, 0, 0}, 255, aspect};
+    const auto rect = jfg::weapon_slot_rect((*art)[0], 3);
+    check(std::abs(jfg::weapon_pad_center_x(hud) + rect.x * aspect - jfg::weapon_panel_left) < 0.001f);
+  }
+  for (unsigned rate : {50U, 60U}) {
+    jfg::WeaponShortcutIdle idle;
+    std::array<std::uint8_t,4> slots{2, 9, 0, 0};
+    auto alpha = [&](unsigned vi) { return idle.opacity(vi, rate, 1, slots); };
+    check(alpha(0) == 255 && alpha(2 * rate) == 255);
+    check(alpha(2 * rate + rate / 6) < 200 && alpha(2 * rate + rate / 6) > 170);
+    idle.sample_input(3 * rate, 0xA010, true); // fire, aim and an action
+    check(alpha(3 * rate) == 102);
+    idle.sample_input(4 * rate, 0x0100, true); // tap even if already selected
+    check(alpha(4 * rate) == 255);
+    idle.sample_input(7 * rate, 0x0100, true); // still held
+    check(alpha(7 * rate) == 102);
+    idle.sample_input(8 * rate, 0, true);
+    idle.sample_input(8 * rate + 1, 0x0100, true);
+    check(alpha(8 * rate + 1) == 255);
+    slots[2] = 2;
+    check(alpha(12 * rate) == 255 && alpha(15 * rate) == 102);
+    idle.sample_input(16 * rate, 0, false); // leave gameplay
+    check(alpha(16 * rate + 1) == 255);
+  }
   for (auto mode : {jfg::FrameRateMode::original, jfg::FrameRateMode::custom,
                     jfg::FrameRateMode::unlimited}) {
     for (bool vsync : {false, true}) {

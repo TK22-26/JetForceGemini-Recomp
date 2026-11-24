@@ -9,6 +9,7 @@ Use the [issue index](development/issues/README.md) for full reproduction, attem
 
 | Problem | Current evidence and limit |
 |---|---|
+| [Modern weapon shortcuts #65](development/issues/github-modern-weapon-shortcuts.md) | The development build restores native D-pad favorites and adds keyboard selection. The compact controller HUD aligns beneath ammo and dims to 40% after inactivity. Verified in 4:3 and widescreen. Owner review and release pending. |
 | [Private preview save identity](development/issues/preview-save-identity-newlines.md) | Closer-camera preview marker repaired after LF-to-CRLF staging conversion; shipped USA/PAL/JP storage checks pass, saves unchanged. Owner retry pending. |
 | [Combat transparency / #52](development/issues/github-combat-player-transparency.md) | Resolved locally: owner approved the 180-unit closer-camera build after the preview marker repair. Regional/device coverage was not specified; unreleased. |
 | [Stacked launcher notices](development/issues/launcher-notification-stack.md) | Local v35 stacks notices with independent animation and expiry; native UI checks pass. Owner visual acceptance remains pending. |

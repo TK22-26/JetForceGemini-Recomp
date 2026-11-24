@@ -443,6 +443,7 @@ bool applyVideo(const jfg::frontend::VideoDialogSettings &settings,
   if(app.render && IsWindow(app.render)) {
     PostMessageW(app.render, WM_APP+26, settings.rendering.fog_percent, reinterpret_cast<LPARAM>(app.window));
     PostMessageW(app.render, WM_APP+27,settings.actor_lod==jfg::ActorLod::high?1U:0U,reinterpret_cast<LPARAM>(app.window));
+    PostMessageW(app.render, WM_APP+29,settings.rendering.weapon_shortcuts,reinterpret_cast<LPARAM>(app.window));
     PostMessageW(app.render, WM_APP+28,settings.shadows==jfg::ShadowQuality::enhanced?1U:0U,reinterpret_cast<LPARAM>(app.window));
   }
   app.pauseInactive = settings.pause_inactive;
@@ -705,7 +706,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
     const auto request=*static_cast<const jfg::frontend::VideoRequest*>(packet->lpData);
     if(!jfg::frontend::valid_video_request(request))return 0;
     jfg::frontend::VideoDialogSettings settings;
-    settings.rendering={static_cast<jfg::FrameRateMode>(request.mode),request.fps,request.vsync!=0,static_cast<jfg::BlurMode>(request.blur),request.fog_percent,static_cast<jfg::GraphicsApi>(request.graphics_api)};
+    settings.rendering={static_cast<jfg::FrameRateMode>(request.mode),request.fps,request.vsync!=0,static_cast<jfg::BlurMode>(request.blur),request.fog_percent,static_cast<jfg::GraphicsApi>(request.graphics_api),request.weapon_shortcuts!=0};
     settings.actor_lod=request.actor_lod?jfg::ActorLod::high:jfg::ActorLod::original;
     settings.shadows=request.shadows?jfg::ShadowQuality::enhanced:jfg::ShadowQuality::original;
     settings.fullscreen=request.fullscreen!=0;settings.window_size=request.window_size;settings.pause_inactive=request.pause_inactive!=0;

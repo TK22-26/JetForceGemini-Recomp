@@ -486,7 +486,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
       surface->context->SetDensityIndependentPixelRatio(dpi);settle();
       float labelX=-1;
       Rml::ElementList rows;ui.doc->QuerySelectorAll(rows,"#mc-gameplay-keys .mc-binding-row");
-      demand(rows.size()==7,"Keys includes gameplay plus Back and Save with shared E");
+      demand(rows.size()==16,"Keys includes nine weapon defaults, gameplay, Back and Save with shared E");
       for(auto* row:rows) {
         auto* chip=row->QuerySelector(".mc-chip");auto* name=row->QuerySelector(".mc-physical-name");
         demand(chip&&name,"key row retains keycap and name");

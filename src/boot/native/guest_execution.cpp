@@ -1128,10 +1128,11 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
       state.cutscene_prompt.transition=false;state.cutscene_chain=false;
       jfg::support_event("cutscene=completion-timeout-resume");
     }
-    if(context->r6==0 && (state.cutscene_prompt.visible || state.cutscene_prompt.transition)) {
+    if(context->r6==0 && (state.cutscene_prompt.visible || state.cutscene_prompt.transition || state.cutscene_prompt.weapon_shortcuts.opacity)) {
       if(state.cutscene_prompt_submissions.size()>=16)state.cutscene_prompt_submissions.clear();
       state.cutscene_prompt_submissions[list]=state.cutscene_prompt;
     } else state.cutscene_prompt_submissions.erase(list);
+    if(context->r6==0)state.cutscene_prompt.weapon_shortcuts={};
   }
 
 #endif
@@ -2644,6 +2645,7 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
           state.gameplay_trace.event("door-indicator-opacity-candidate",{
             state.vi_retraces,door_render_actor,door_indicator_presentation.original(),255U});
 
+        WeaponShortcutScope weapon_shortcuts(state,target,*context);
         ModernShoulderScope modern_shoulder(state,target,*context);
         modern_shoulder_physics(state,target,*context);
         ModernAirPhysicsScope modern_air_physics(state,target,*context);

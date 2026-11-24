@@ -639,6 +639,7 @@ bool initialize_live_renderer(State &state, LiveRt64Window &window) {
     auto settings = jfg::load_video_settings(config_path == nullptr ? std::filesystem::path{} : std::filesystem::path(config_path));
     std::free(config_path);
     if (!settings) return std::nullopt;
+    jfg::show_controller_weapon_shortcuts.store(settings->weapon_shortcuts);
     char* text = nullptr;
     (void)_dupenv_s(&text, &size, "JFG_EXPERIMENTAL_RENDER_FPS");
     if (text != nullptr) {

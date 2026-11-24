@@ -380,3 +380,7 @@ visible text children, preventing RmlUi flex labels from silently collapsing.
 Retained capture profiles may keep older menu bindings despite a source merge. [INPUT-008](../development/issues/modern-capture-profile-defaults.md) records the current owner report and preference/default distinction.
 
 The initial Menus & dialogue card fixed hidden saved bindings but was superseded at the owner's request. Confirm, Back, Save and new keyboard inputs now appear in Keys, while Mouse/WASD remain at the left. Shared E shows Interact + Confirm and persists both actions. Modern arrow bindings are retired. The revised native UI suite passes 772 checks, and 155 core checks cover migration and context behavior. The local preview is updated; see [INPUT-008](../development/issues/modern-capture-profile-defaults.md) and [qualification](../../evidence/unified-modern-keys.json).
+
+## Weapon shortcuts in the development build
+
+The development build adds four **N64 D-pad** actions for Modern controllers and 15 named **Select weapon** actions for keyboard. The number row selects owned items directly. The original Weapons menu handles controller assignment. Existing profiles keep custom bindings when a new default would conflict. [Controls and defaults](pc-controls.md#weapon-shortcuts-in-the-development-build).
