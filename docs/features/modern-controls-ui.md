@@ -369,6 +369,8 @@ instructions and actual save errors remain visible. The device header uses a
 compact connected pill, Change device with chevron, and Remove; reported device
 names/family labels are retained rather than inventing a hardware model.
 Symbol labels/dropdowns and the square action-picker close button are centered.
+Clear-binding buttons use an 8 dp antialiased cross within a 28 dp hit target.
+Hovering brightens the same glyph.
 
 JFG_UI_BUILD_TESTS also builds jfg_controller_mapping_ui_tests. Like the modern
 fixture, it takes a new output directory and uses an offscreen, nonactivating

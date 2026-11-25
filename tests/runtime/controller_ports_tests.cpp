@@ -3,6 +3,7 @@
 #include "jfg/runtime/controller_status_query.hpp"
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 static void check(bool ok) {
   if (!ok) {
     std::cerr << "controller ports check failed\n";
@@ -10,6 +11,26 @@ static void check(bool ok) {
   }
 }
 int main() {
+  jfg::LauncherMenuChord chord;
+  jfg::StandardControllerSample pad;
+  auto chordSample = [&](bool back, bool start) {
+    pad.buttons[4] = back;
+    pad.buttons[6] = start;
+    chord.filter(pad);
+    return std::pair{pad.buttons[4], pad.buttons[6]};
+  };
+  pad.buttons[0] = true;
+  check(chordSample(false, true) == std::pair{false, true});
+  check(chordSample(true, true) == std::pair{false, false});
+  check(chordSample(false, true) == std::pair{false, false});
+  check(pad.buttons[0]);
+  check(chordSample(false, false) == std::pair{false, false});
+  check(chordSample(true, false) == std::pair{true, false});
+  check(chordSample(true, true) == std::pair{false, false});
+  check(chordSample(true, false) == std::pair{false, false});
+  check(chordSample(false, false) == std::pair{false, false});
+  check(chordSample(false, true) == std::pair{false, true});
+
   jfg::ControllerInputGate gate;
   std::array<jfg::ControllerPortSample, 4> raw{};
   check(!gate.blocked(false, raw));

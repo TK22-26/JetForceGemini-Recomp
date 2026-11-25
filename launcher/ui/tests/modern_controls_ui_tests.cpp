@@ -41,7 +41,30 @@ static void pointerClick(const std::string& id) {
   surface->context->ProcessMouseButtonDown(0,0);surface->context->ProcessMouseButtonUp(0,0);settle();
 }
 
-static void capture(const char* name) {
+// Compare the painted diagonals as well as the widget geometry at fractional display scales.
+static bool clearGlyphIsSymmetric(const D3D11_MAPPED_SUBRESOURCE& image, UINT width, UINT height, Rml::Element* glyph) {
+  const auto pos=glyph->GetAbsoluteOffset(Rml::BoxArea::Border);
+  const auto size=glyph->GetBox().GetSize(Rml::BoxArea::Border);
+  const int x0=int(std::floor(pos.x))-2, y0=int(std::floor(pos.y))-2;
+  const int x1=int(std::ceil(pos.x+size.x))+2, y1=int(std::ceil(pos.y+size.y))+2;
+  if(x0<0 || y0<0 || x1>=int(width) || y1>=int(height))return false;
+  auto channel=[&](int x,int y) { return static_cast<const unsigned char*>(image.pData)[y*image.RowPitch+x*4+2]; };
+  const int background=channel(x0,y0);
+  int left=x1,right=x0,top=y1,bottom=y0;
+  for(int y=y0;y<=y1;++y) for(int x=x0;x<=x1;++x) {
+    if(channel(x,y)<=background+3)continue;
+    left=std::min(left,x);right=std::max(right,x);top=std::min(top,y);bottom=std::max(bottom,y);
+  }
+  if(right-left<4 || right-left!=bottom-top)return false;
+  const int inset=(right-left)/4;
+  if(channel(left+inset,top+inset)<=background+30 || channel((left+right)/2,top)>background+12)return false;
+  for(int y=top;y<=bottom;++y) for(int x=left;x<=right;++x) {
+    const int value=channel(x,y);
+    if(std::abs(value-channel(right-(x-left),y))>3 || std::abs(value-channel(x,bottom-(y-top)))>3)return false;
+  }
+  return true;
+}
+static void capture(const char* name, bool checkClearIcons=false) {
   auto& s=*surface;settle();ComPtr<ID3D11Resource> resource;s.target->GetResource(&resource);
   ComPtr<ID3D11Texture2D> target;check(resource.As(&target));D3D11_TEXTURE2D_DESC desc{};target->GetDesc(&desc);
   desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc.MiscFlags=0;
@@ -52,7 +75,13 @@ static void capture(const char* name) {
   header[14]=static_cast<unsigned char>(desc.Height);header[15]=static_cast<unsigned char>(desc.Height>>8);header[16]=32;header[17]=40;
   file.write(reinterpret_cast<char*>(header),18);
   for(unsigned y=0;y<desc.Height;++y)file.write(static_cast<char*>(mapped.pData)+y*mapped.RowPitch,desc.Width*4);
+  bool symmetric=true;
+  if(checkClearIcons) for(int binding:{23,25,9,10}) {
+    auto* glyph=element("action-mc-free-"+std::to_string(binding))->GetFirstChild();
+    symmetric &= clearGlyphIsSymmetric(mapped,desc.Width,desc.Height,glyph);
+  }
   s.gpu->Unmap(staging.Get(),0);
+  if(checkClearIcons)demand(symmetric,"both clear-icon diagonals have equal pixel coverage");
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
   HWND window=nullptr;bool ready=false;
@@ -74,7 +103,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     ui.controllerState=[&](DWORD d,XINPUT_STATE* state)->DWORD {
       if(d>=inputs.size())return ERROR_DEVICE_NOT_CONNECTED;*state=inputs[d];return hardware[d]?ERROR_SUCCESS:ERROR_DEVICE_NOT_CONNECTED;
     };
-    bool focused=true,neutral=true;ui.modernHasFocus=[&]{return focused;};ui.modernKeysNeutral=[&]{return neutral;};
+    bool focused=true,neutral=true;ui.hasControllerFocus=[&]{return focused;};ui.modernKeysNeutral=[&]{return neutral;};
     for(int p=0;p<4;++p){ui.player=p;ui.mappings[p].device=-2;ui.saveController();}
     ui.player=0;ui.loadControllers();ui.discoverDevices();ui.assignDevice(0);
     RECT frame{0,0,1280,920};AdjustWindowRectExForDpi(&frame,WS_OVERLAPPEDWINDOW,FALSE,WS_EX_TOOLWINDOW,GetDpiForWindow(window));
@@ -352,6 +381,18 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     ui.modernAdvanced=false;ui.modernContext=1;ui.modernSettings=false;ui.modernDiagram=false;
     ui.assignDevice(0);click("action-mc-style-modern");
     demand(ui.modernMode(),"modern selection enables behavior");
+    for (float dpi : {1.f,1.25f,1.5f}) {
+      surface->context->SetDensityIndependentPixelRatio(dpi);settle();
+      for (int binding : {23,25,9,10}) {
+        auto* clear=element("action-mc-free-"+std::to_string(binding));
+        auto* glyph=clear->GetFirstChild();
+        demand(glyph && glyph->GetTagName()=="img" && glyph->IsClassSet("mc-clear-icon"),"clear binding uses one atlas glyph");
+        const auto size=clear->GetBox().GetSize(Rml::BoxArea::Border);
+        demand(std::abs(size.x-28*dpi)<1 && std::abs(size.y-28*dpi)<1,"clear binding keeps its full hit area");
+      }
+      capture(("review-xbox-clear-"+std::to_string(int(dpi*100))+".tga").c_str(),true);
+    }
+    surface->context->SetDensityIndependentPixelRatio(1.f);settle();
     capture("review-xbox-list.tga");
     click("action-mc-view-diagram");pointerClick("mc-art-hit-0");
     demand(ui.modernSelected==0,"controller art receives native pointer input");
@@ -470,7 +511,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     editInput(VK_SPACE);
     demand(ui.el("action-mc-assign-11")&&ui.el("action-mc-assign-18"),"menu bindings remain accessible in the action picker");
     click("action-mc-cancel");
-    click("action-mc-free-32");
+    element("action-mc-free-32")->ScrollIntoView(false);settle();
+    pointerClick("action-mc-free-32");
     demand(!ui.el("mc-row-32")&&ui.modern[0].keys[2]==0,"clearing a key removes its row");
     click("action-mc-add-key");settle();
     demand(ui.modernCapture==-2,"Add a key remains available when a row is removed");
@@ -504,8 +546,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         demand(std::abs(center.x-glyph.x)<1&&std::abs(center.y-glyph.y)<1,"clear cross geometry centered");
       }
       if(dpi==1.25f) {
-        auto* clear=element("action-mc-free-32");auto pt=clear->GetAbsoluteOffset(Rml::BoxArea::Border)+clear->GetBox().GetSize(Rml::BoxArea::Border)*0.5f;
-        surface->context->ProcessMouseMove(int(pt.x),int(pt.y),0);settle();capture("review-keyboard-clear-hover-125.tga");
+        auto* clear=element("action-mc-free-32");clear->ScrollIntoView(false);settle();
+        auto pt=clear->GetAbsoluteOffset(Rml::BoxArea::Border)+clear->GetBox().GetSize(Rml::BoxArea::Border)*0.5f;
+        surface->context->ProcessMouseMove(int(pt.x),int(pt.y),0);settle();
+        const auto tint=clear->GetFirstChild()->GetProperty<Rml::Colourb>("image-color");
+        demand(tint.red==232 && tint.green==236 && tint.blue==244,"hover brightens the clear-binding glyph");
+        capture("review-keyboard-clear-hover-125.tga");
         editInput(VK_SPACE);surface->context->ProcessMouseMove(0,0,0);settle();
         auto* close=element("action-mc-dismiss");
         demand(close->GetProperty<Rml::Colourb>("background-color").alpha==0,"modal close has no permanent background");

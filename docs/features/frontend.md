@@ -70,6 +70,21 @@ references only; no browser or JavaScript is embedded.
   compact dropdowns, F10 and Alt+G/C/V/A/T/H access, arrow/Enter navigation and
   outside-click dismissal. Tab stays inside an open panel; Escape cancels
   binding capture before closing a panel.
+- Press **Start + Back** on one controller to open Settings inside the main
+  window. During Play this pauses the game. **LB / RB** switch between Video,
+  Audio, Controls and About. Each page opens on its first available option.
+  On a keyboard, **Ctrl+Tab** and **Ctrl+Shift+Tab** switch pages. **B** backs
+  out, and **Return to game** resumes play. Quit asks for confirmation.
+- Move up or down with the D-pad or left stick to select an option. Hold the
+  direction to keep moving through the list. Video, Audio and Controls show
+  the selected option's description on the right. Video groups options under
+  Display, Rendering, Frame rate and Enhancements. The controller skips these
+  headings. Left and right adjust the selected row directly and repeat on
+  sliders and numeric settings. About uses its project information and links.
+- Under **Controls**, open **Button bindings** to select an action and its
+  Gamepad or Keyboard cell. Press **A** to capture a binding or choose
+  **Reset** to restore one input for that action. Desktop menus and shortcuts
+  open their dedicated settings windows.
 - Controller notifications appear at the bottom on Play, first activation,
   connection and disconnection, naming the real device and player. About 400 ms
   entry, 4 s hold and 220 ms exit; events are coalesced; reduced motion uses a

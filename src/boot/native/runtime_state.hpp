@@ -555,6 +555,8 @@ struct State : JfgOriginalTimingFast {
   jfg::SdlControllerBackend sdl_controllers;
 #endif
   jfg::ControllerInputGate controller_input_gate;
+  bool launcher_menu_shortcut = false;
+  std::array<jfg::LauncherMenuChord, jfg::kControllerDeviceCount> launcher_menu_chords{};
   std::filesystem::path controller_config_path;
   jfg::AsyncConfigFiles controller_config_files;
   jfg::AsyncConfigFiles navigation_config_files;

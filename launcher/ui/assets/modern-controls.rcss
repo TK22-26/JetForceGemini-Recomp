@@ -432,9 +432,9 @@
 .mc-close-icon { position:relative; display:block; width:10dp; height:10dp; flex:none; line-height:0; }
 .mc-close-icon > span { position:absolute; left:0; top:50%; margin-top:-1dp; width:10dp; height:2dp; border-radius:1dp; background:#8691a8; transform:rotate(45deg); }
 .mc-close-icon > span:last-child { transform:rotate(-45deg); }
-.mc-row-clear .mc-close-icon { width:8dp; height:8dp; }
-.mc-row-clear .mc-close-icon > span { width:8dp; background:#64718b; }
-.mc-row-clear:hover .mc-close-icon > span, .mc-overlay-close:hover .mc-close-icon > span { background:#e8ecf4; }
+.mc-clear-icon { display:block; width:8dp; height:8dp; flex:none; image-color:#64718b; }
+.mc-row-clear:hover .mc-clear-icon { image-color:#e8ecf4; }
+.mc-overlay-close:hover .mc-close-icon > span { background:#e8ecf4; }
 .mc-key-group .mc-chip-space { width:60dp; min-width:60dp; justify-content:flex-start; }
 .mc-key-group .mc-chip.key { max-width:60dp; overflow:hidden; }
 .mc-key-group .mc-physical-name { width:88dp; }

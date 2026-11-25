@@ -1210,6 +1210,8 @@ int run_child(const char *path, const unsigned retrace_target,
   LiveRt64Window live_window(state.window_input, state.pc_mouse_captured, state.pc_mouse_requested,
       state.mouse_diagnostics, play_mode && !diagnostic_hidden_window);
   state.native_window = live_window.get();
+  state.launcher_menu_shortcut =
+      GetPropW(GetAncestor(live_window.get(), GA_ROOT), L"JfgControllerMenuShortcut") != nullptr;
   state.pc_raw_available = live_window.raw_available();
   if (!initialize_live_renderer(state, live_window)) {
     std::fputs("native boot setup failed: RT64 renderer\n", stderr);

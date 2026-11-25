@@ -42,7 +42,8 @@
   std::string mcControl(const std::string& action,const std::string& body,const std::string& cls="",bool selected=false,bool disabled=false) const {
     const bool close=cls.find("mc-overlay-close")!=std::string::npos;
     const bool clear=cls.find("mc-row-clear")!=std::string::npos;
-    const std::string content=close || clear?"<span class=\"mc-close-icon\"><span/><span/></span>":
+    const std::string content=clear?"<img class=\"mc-clear-icon\" src=\"controls-art/ui-details.tga\" rect=\"320 0 32 32\"/>":
+      close?"<span class=\"mc-close-icon\"><span/><span/></span>":
       body.find('<')==std::string::npos?"<span>"+body+"</span>":body;
     return "<button id=\"action-"+action+"\" data-action=\""+action+"\" class=\"mc-button "+cls+
       (selected?" selected":"")+(disabled?" disabled":"")+"\""+(disabled?" disabled=\"disabled\"":"")+

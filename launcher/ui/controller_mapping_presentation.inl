@@ -1,3 +1,13 @@
+  static constexpr const char* mappingNames[]{"A / confirm","B","Z / fire","Start","Up","Down","Left","Right","L","R / aim","C up","C down","C left","C right","Move forward","Move back","Move left","Move right","Full movement","Alternate A"};
+
+  static auto originalPadPreset(bool expert) {
+    auto buttons = jfg::ControllerMapping{}.bindings;
+    buttons[0] = expert ? 2 : 0;
+    buttons[10] = expert ? 0 : 2;
+    buttons[2] = 25; buttons[9] = 23; buttons[11] = 7;
+    buttons[12] = buttons[13] = -1;
+    return buttons;
+  }
 
 // Original N64 mappings share the prototype's presentation, but keep their own bindings.
   std::string mappingRange(const std::string& key,const std::string& title,int value) {
@@ -40,7 +50,6 @@
     html+=mcControl(keyboard?"pc-normal":"pc-pad-normal","Normal preset")+mcControl(keyboard?"pc-expert":"pc-pad-expert","Expert preset")+
       "<span class=\"mc-hint mapping-help\">Normal jumps with A. Expert jumps with C up. Sniper zoom: hold aim, then use the jump or crouch control.</span></div>";
     if(!keyboard && mappingDiagram)html+="<div class=\"mapping-art\">"+modernPadArt()+"</div>";
-    static constexpr const char* names[]{"A / confirm","B","Z / fire","Start","Up","Down","Left","Right","L","R / aim","C up","C down","C left","C right","Move forward","Move back","Move left","Move right","Full movement","Alternate A"};
     const std::array<std::vector<int>,4> groups{{{0,1,2,9,8,3},{10,11,12,13},{4,5,6,7},{14,15,16,17,18,19}}};
     constexpr const char* titles[]{"BUTTONS","C BUTTONS","D-PAD","MOVEMENT"};
     html+="<div class=\"mapping-cards\">";
@@ -53,7 +62,7 @@
           const auto id=std::to_string(i);const int binding=keyboard?pcInput[player].keys[i]:m.bindings[i];
           const bool free=keyboard?binding==0:binding<0;
           const bool selected=(keyboard?keyLearning:learning)==i || (!keyboard && mappingDiagram && modernSelected==binding && !free);
-          html+="<div id=\"binding-"+id+"\" class=\"mc-binding-row mapping-row"+(selected?" selected":"")+"\"><span class=\"mapping-label\">"+names[i]+"</span>"+
+          html+="<div id=\"binding-"+id+"\" class=\"mc-binding-row mapping-row"+(selected?" selected":"")+"\"><span class=\"mapping-label\">"+mappingNames[i]+"</span>"+
             mcControl((keyboard?"pc-bind":"learn")+id,(free?"<span class=\"mapping-unbound\">&#8211;</span>":modernChip(binding,selected,24))+
             "<span class=\"mapping-binding-name\">"+escape(free?"Unbound":keyboard?pcKeyName(binding):modernInputDescription(binding))+"</span>",
             "mc-binding-value mapping-value"+std::string(free?" free":""),false,!keyboard && devices[player]<0)+

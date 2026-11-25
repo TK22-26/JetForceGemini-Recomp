@@ -31,6 +31,23 @@ struct ControllerPortSample {
   std::int8_t x = 0, y = 0;
   bool connected = false;
 };
+
+// The launcher reads physical Back and Start before either game profile maps them.
+// Keep both out of the guest packet until the chord is fully released.
+class LauncherMenuChord {
+public:
+  void filter(StandardControllerSample& sample) noexcept {
+    auto& back = sample.buttons[4];
+    auto& start = sample.buttons[6];
+    if (back && start) held_ = true;
+    if (!back && !start) held_ = false;
+    if (held_) back = start = false;
+  }
+
+private:
+  bool held_ = false;
+};
+
 // Physical input remains neutral until all players release controls after a
 // menu or focus change. Connectivity is independent of input capture.
 class ControllerInputGate {

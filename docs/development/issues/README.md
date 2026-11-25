@@ -49,6 +49,7 @@ Detailed per-issue records are added as those issues receive further work.
 | ID | Issue | Current recorded status | Investigation / resolution |
 |---|---|---|---|
 | GH-065 | Modern controls lack native weapon shortcuts | Native assignment, recall, keyboard ownership and regional artwork verified. Compact spacing, alignment and 40% idle opacity verified in 4:3 and widescreen. Owner review and release pending. | [Report](github-modern-weapon-shortcuts.md) |
+| GH-062 | Controller access to the launcher menu | Grouped Video and Audio, whole-row slider focus, held navigation and mixed input passed local checks. The desktop clear-binding icon was verified at three display scales. Physical controller retesting and the separate menu-bar preference are pending. | [Report](github-controller-launcher-menu.md) |
 | TEST-RENDERER-LAYOUT-20261108 | Renderer texture fixtures omit their regional layout | Explicit fixture layout restores full texture regression pass; no runtime change; uncommitted | [Report](renderer-texture-fixture-layout.md) |
 | UI-LAYOUT-20261107 | ROM buttons and Video search field sizing | Distinct ROM IDs and text/search layout corrected; Windows/Proton checks pass; owner review pending | [Report](launcher-rom-and-search-layout.md) |
 | AUDIO-OPENING-20261107 | Audible opening Invasion glitch on Bazzite | Owner reports audible interruption; cause and saved Linux logs pending | [Report](opening-invasion-audio-proton.md) |

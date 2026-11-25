@@ -607,6 +607,10 @@ void sample_controller_ports(State &state,bool discover_sdl) {
   }
   for (std::size_t p = 0; p < 4; ++p)
     available[p] = read_xinput_device(static_cast<int>(p), hardware[p]);
+  if (state.launcher_menu_shortcut) {
+    for (std::size_t device = 0; device < hardware.size(); ++device)
+      state.launcher_menu_chords[device].filter(hardware[device]);
+  }
   const auto devices = state.controller_ports.devices(available,&state.controller_catalog);
   state.pc_devices=devices;
   NativeGameMemory pc_memory({state.rdram,kRdramSize});

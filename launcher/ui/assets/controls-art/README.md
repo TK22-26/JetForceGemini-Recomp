@@ -27,6 +27,6 @@ engine, prototype simulation buttons or network font loading ships in the UI.
 
 The toolbar controller outline (toolbar-pad.svg) is taken from the supplied
 ControlsPrototype template. ui-details.svg contains the matching radio and
-scope symbols and scalable selection frames. Both have 4x raster copies for
+scope symbols, clear-binding cross and scalable selection frames. Both have 4x raster copies for
 RmlUi's texture loader. The selection frames use native nine-patch decorators,
 so resizing stretches the straight edges and preserves the rounded corners.

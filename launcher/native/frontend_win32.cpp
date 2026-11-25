@@ -646,7 +646,7 @@ LRESULT CALLBACK shieldProcedure(HWND window, UINT m, WPARAM w, LPARAM l) {
     syncUiCapture();
     return 0;
   }
-  if ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_KEYDOWN ||
+  if ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_CAPTURECHANGED || m == WM_CANCELMODE || m == WM_KEYDOWN ||
       m == WM_KEYUP || m == WM_CHAR || m == WM_SYSKEYDOWN || m == WM_SYSKEYUP) {
     if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_MOUSEWHEEL &&
         m != WM_MOUSEHWHEEL) {
@@ -778,10 +778,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
     app.shield =
         CreateWindowExW(0, shieldClass.lpszClassName, L"", WS_CHILD, 0, 0, 1, 1,
                         window, nullptr, shieldClass.hInstance, nullptr);
-    if (!FrontendUiInit(window, app.profile, uiAction, "", app.previewUpdate))
+    if (!FrontendUiInit(window, app.profile, uiAction, "", app.previewUpdate, applyVideo))
       return -1;
     FrontendUiInputChild(app.shield);
     app.uiReady = true;
+    SetPropW(window, L"JfgControllerMenuShortcut", reinterpret_cast<HANDLE>(1));
     SetTimer(window, 2, 16, nullptr);
 #endif
     launch(app.session, L"init", window);
@@ -873,10 +874,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
   case WM_TIMER: {
 #ifdef JFG_RML_UI
     if (wparam == 2) {
-      syncUiCapture();
       FrontendUiFrame({app.render && IsWindow(app.render),
                        app.session.running(), app.fullscreen, app.mods,
                        text(app.rom), text(app.runtime), app.lastStatus, app.pauseInactive});
+      syncUiCapture();
       return 0;
     }
 #endif
@@ -1112,6 +1113,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
 #endif
 #ifdef JFG_RML_UI
     KillTimer(window, 2);
+    RemovePropW(window, L"JfgControllerMenuShortcut");
     app.uiReady = false;
     FrontendUiShutdown();
 #endif
