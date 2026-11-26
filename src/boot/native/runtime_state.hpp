@@ -616,6 +616,10 @@ struct State : JfgOriginalTimingFast {
   std::uint64_t diagnostic_input_suspend_begin=0,diagnostic_input_suspend_end=0;
   bool native_audio_source = false;
   bool native_rom_api = false;
+  bool cutscene_native_rom_api = false;
+  std::uint32_t cutscene_inflate_decoded = 0;
+  std::uint32_t cutscene_inflate_fallbacks = 0;
+  std::uint32_t cutscene_loader_thread = 0;
   std::uint64_t native_rom_api_reads=0,native_rom_api_bytes=0;
   bool native_audio_playback = false;
   std::uint64_t native_audio_source_requests = 0;

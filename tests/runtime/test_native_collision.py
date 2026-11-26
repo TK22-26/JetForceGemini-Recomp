@@ -33,6 +33,15 @@ class NativeCollisionSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Unqualified"):
             extract(source.replace("ADD32(ctx->r1, 1)","ADD32(ctx->r1, 2)",1),spec)
 
+    def test_exact_crlf_source_is_authenticated_before_span_parsing(self):
+        source, lf = fixture()
+        crlf = source.replace("\n", "\r\n")
+        pinned = Source(lf.name, lf.filename, lf.symbol,
+                        hashlib.sha256(crlf.encode()).hexdigest(), lf.spans)
+        self.assertEqual(extract(crlf, pinned), extract(source, lf))
+        with self.assertRaisesRegex(ValueError, "Unqualified"):
+            extract(source, pinned)
+
     def test_unknown_callee_is_rejected_even_with_matching_digest(self):
         source,spec=fixture("    LOOKUP_FUNC(0x00312345)(rdram, ctx);\n")
         with self.assertRaisesRegex(ValueError,"unqualified call"):

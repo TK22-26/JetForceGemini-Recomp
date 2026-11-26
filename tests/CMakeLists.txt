@@ -19,6 +19,18 @@ target_compile_features(jfg_game_descriptor_tests PRIVATE cxx_std_20)
 jfg_set_project_warnings(jfg_game_descriptor_tests)
 add_test(NAME jfg.game_descriptor COMMAND jfg_game_descriptor_tests)
 
+if(DEFINED jfg_native_cutscene_inflate_body)
+    add_executable(jfg_cutscene_inflate_tests boot/native_cutscene_inflate_assets.cpp
+        "${PROJECT_SOURCE_DIR}/src/boot/native_cutscene_inflate.cpp")
+    add_dependencies(jfg_cutscene_inflate_tests jfg-native-boot)
+    target_include_directories(jfg_cutscene_inflate_tests PRIVATE "${PROJECT_SOURCE_DIR}/include" "${JFG_GENERATED_ROOT}/include")
+    target_link_libraries(jfg_cutscene_inflate_tests PRIVATE jfg_rom_catalog)
+    target_compile_features(jfg_cutscene_inflate_tests PRIVATE cxx_std_20)
+    target_compile_definitions(jfg_cutscene_inflate_tests PRIVATE "JFG_CUTSCENE_TEST_DESCRIPTOR=\"${jfg_linked_descriptor}\"" "JFG_NATIVE_CUTSCENE_INFLATE_BODY=\"${jfg_native_cutscene_inflate_body}\"")
+    target_compile_options(jfg_cutscene_inflate_tests PRIVATE /wd4702)
+    add_test(NAME jfg.cutscene_inflate COMMAND jfg_cutscene_inflate_tests)
+endif()
+
 add_executable(jfg_native_rom_dma_tests runtime/native_rom_dma_tests.cpp)
 target_link_libraries(jfg_native_rom_dma_tests PRIVATE jfg_boot)
 target_compile_features(jfg_native_rom_dma_tests PRIVATE cxx_std_20)

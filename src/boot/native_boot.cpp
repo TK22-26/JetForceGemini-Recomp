@@ -1,11 +1,35 @@
 #include "native/runtime_services.hpp"
 #include "native/process_supervisor.hpp"
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+#include <intrin.h>
+#endif
 #if defined(JFG_NATIVE_BUILD_HEADER)
 #include JFG_NATIVE_BUILD_HEADER
 #endif
 extern "C" { JfgOriginalTimingFast* jfg_original_timing_state = nullptr; }
 namespace jfg::boot::native {
 using namespace detail;
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+static bool supports_rsp_instructions() noexcept {
+  int features[4]{};
+  __cpuid(features, 1);
+  return (features[2] & (1 << 9)) && (features[2] & (1 << 19));
+}
+#endif
+
+bool default_device_play_clock() noexcept {
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME) && defined(JFG_ORIGINAL_RSP_PIPELINE) && JFG_ORIGINAL_TIMING_GENERATION == 1
+  char timing[2]{};
+  const auto length = GetEnvironmentVariableA("JFG_ORIGINAL_TIMING", timing, 2U);
+  return (length == 0 || (length == 1 && timing[0] == '1')) &&
+      jfg::game::linked::descriptor.revision == "jfg-us-r0" && supports_rsp_instructions() &&
+      !GetEnvironmentVariableA("JFG_DIAGNOSTIC_REFERENCE_PLAY_CLOCK", timing, 2U) &&
+      !GetEnvironmentVariableA("JFG_DIAGNOSTIC_HOST_CLOCK", timing, 2U) &&
+      !GetEnvironmentVariableA("JFG_DIAGNOSTIC_ORIGINAL_RSP", timing, 2U);
+#else
+  return false;
+#endif
+}
 int describe() {
   constexpr const auto& d = jfg::game::linked::descriptor;
   const auto& b = jfg::game::linked::bindings;
@@ -1347,19 +1371,22 @@ int run_child(const char *path, const unsigned retrace_target,
   if (native_clock_length != 0U && (native_clock_length != 1U || native_clock_flag[0] != '1')) return 3;
   // Private qualification path: exercise the existing instruction-timed
   // CPU/OS/device model through ordinary Play, including live input and audio.
-  // This is not a hardware-parity claim and never changes the default policy.
   char reference_play_flag[2]{};
   const auto reference_play_length = GetEnvironmentVariableA(
       "JFG_DIAGNOSTIC_REFERENCE_PLAY_CLOCK", reference_play_flag, 2U);
   if (reference_play_length != 0U && (reference_play_length != 1U ||
       reference_play_flag[0] != '1' || !state.play_mode ||
       !original_timing_mode || native_clock_length != 0U)) return 3;
-  const bool reference_play_clock = reference_play_length == 1U;
+  // Presentation cadence is independent of guest CPU and RCP completion.
+  const bool device_play_clock = play_mode && default_device_play_clock();
+  const bool reference_play_clock = reference_play_length == 1U || device_play_clock;
   bool native_preview_play = false;
 #if defined(JFG_EXPERIMENTAL_NATIVE_PLAY_TIMING)
   native_preview_play = state.play_mode && !reference_play_clock;
 #endif
-  if (reference_play_clock)
+  if (device_play_clock)
+    jfg::support_event("timing=guest-cpu-and-rcp/play");
+  else if (reference_play_clock)
     jfg::support_event("timing=instruction-model/diagnostic-play");
   state.diagnostic_host_clock_requested = native_clock_length == 1U || native_preview_play;
   // Copied-save causal experiments only; absent flags retain current behavior.
@@ -1591,11 +1618,16 @@ int run_child(const char *path, const unsigned retrace_target,
     state.mmio_trace->native_elapsed_time = state.diagnostic_host_clock;
     // Recorded clock and instruction observers retain the reference bus model.
     // Ordinary input replay and the function-cost profiler remain eligible.
-    state.mmio_trace->native_rom_completion=native_rom_requested &&
+    const bool allows_native_rom_reads =
         !state.native_clock_sample_input.is_open() && !state.native_clock_sample_output.is_open() &&
         state.focus_update_start==0U && !state.guest_clock_trace.is_open() &&
         state.point_probe_pcs.empty() && !state.device_event_stream &&
         !state.eret_transfer_stream.is_open() && !state.instruction_effect_stream.is_open();
+    state.mmio_trace->native_rom_completion = native_rom_requested && allows_native_rom_reads;
+    // Normal device-timed Play may complete idle ROM reads on the scene loader
+    // after the player has accepted a skip. Keep device timing for other work.
+    state.cutscene_native_rom_api = device_play_clock && allows_native_rom_reads &&
+        (rom_completion_length == 0 || native_rom_requested);
     if(state.mmio_trace->native_rom_completion)
       jfg::support_event("assets=native-rom-completion");
   }
@@ -1608,6 +1640,7 @@ int run_child(const char *path, const unsigned retrace_target,
   const bool native_rom_api_requested=rom_api_length ? rom_api_flag[0]=='1' : native_preview_play;
   state.native_rom_api=native_rom_api_requested && state.mmio_trace &&
       state.mmio_trace->native_rom_completion;
+  if (rom_api_length && rom_api_flag[0] == '0') state.cutscene_native_rom_api = false;
   if(state.native_rom_api)jfg::support_event("assets=native-rom-api-enabled");
   if(state.diagnostic_host_clock && state.native_audio_playback && state.mmio_trace &&
       !state.mmio_trace->ai_dma.native_queue_capacity(4U))

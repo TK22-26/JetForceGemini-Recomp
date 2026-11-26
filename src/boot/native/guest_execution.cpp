@@ -1,6 +1,11 @@
 #include "runtime_services.hpp"
 #include "gameplay_scopes.hpp"
+#include "jfg/boot/native_cutscene_inflate.hpp"
 #include "jfg/renderer/keyboard_presentation.hpp"
+#if defined(JFG_NATIVE_CUTSCENE_POOL_ENABLED)
+#include "cutscene_pool_query.hpp"
+extern "C" recomp_func_t* jfg_cutscene_pool_variant(unsigned target);
+#endif
 namespace jfg::boot::native::detail {
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 #include "../flying_motion.inl"
@@ -779,6 +784,13 @@ std::uint8_t* cutscene_credits_memory(State& state,const NativeGameMemory& ram) 
 void report_cutscene_transition(State& state,jfg::CutsceneSupportPhase phase,
                                 unsigned level,unsigned group) {
   if(!state.cutscene_prompt.transition)return;
+  if (phase == jfg::CutsceneSupportPhase::settled &&
+      (state.cutscene_inflate_decoded || state.cutscene_inflate_fallbacks)) {
+    char line[112]{};
+    std::snprintf(line, sizeof(line), "assets=cutscene-decodes_%u_fallbacks_%u",
+                  state.cutscene_inflate_decoded, state.cutscene_inflate_fallbacks);
+    jfg::support_event(line);
+  }
   jfg::cutscene_support_event(phase,level,group,state.cutscene_chain_level,
       state.cutscene_chain_group,state.cutscene_chain_count,
       jfg::cutscene_elapsed_ms(state.cutscene_transition_started_ms,GetTickCount64()));
@@ -893,6 +905,9 @@ void update_cutscene_completion(State& state,recomp_context& context) {
   state.cutscene_skip_request=0;state.cutscene_skip_scene=0;
   if(!state.cutscene_chain) {
     state.cutscene_chain_count=0;
+    state.cutscene_loader_thread = ram.u32(kOsCurrentThread);
+    state.cutscene_inflate_decoded = 0;
+    state.cutscene_inflate_fallbacks = 0;
     state.cutscene_transition_started=state.vi_retraces;
     state.cutscene_transition_started_ms=state.cutscene_skip_request_ms.load(std::memory_order_relaxed);
   }
@@ -2223,9 +2238,46 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
   }
 #endif
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
-  if(target==game_code("sdk.osPiStartDma") && state.guest_os_probe &&
-      state.native_rom_api && state.diagnostic_host_clock && state.mmio_trace &&
-      state.mmio_trace->native_rom_completion) {
+#if defined(JFG_NATIVE_CUTSCENE_INFLATE_ENABLED)
+  if (state.cutscene_native_rom_api && !state.diagnostic_cpu_costs && state.cutscene_prompt.transition &&
+      target == game_code("game.rzipUncompress") && state.cutscene_loader_thread &&
+      NativeGameMemory({rdram,kRdramSize}).u32(kOsCurrentThread) == state.cutscene_loader_thread) {
+    const auto decoded = jfg::boot::native_cutscene_inflate_try(rdram, context);
+    if (decoded) {
+      if (++state.cutscene_inflate_decoded == 1U)
+        jfg::support_event("assets=cutscene-native-inflate-active");
+      state.native_fast_ready = false;
+      state.host_clock_poll_budget = 0U;
+      return 1;
+    }
+    if (++state.cutscene_inflate_fallbacks == 1U) {
+      const NativeGameMemory memory({rdram,kRdramSize});
+      const auto source = static_cast<std::uint32_t>(context->r4);
+      std::uint32_t prefix_hash = 0;
+      if (memory.valid(source, 32U)) {
+        prefix_hash = 2166136261U;
+        for (unsigned i = 0; i < 32U; ++i)
+          prefix_hash = (prefix_hash ^ memory.u8(source + i)) * 16777619U;
+      }
+      char line[240]{};
+      std::snprintf(line, sizeof(line),
+          "assets=cutscene-decode-rejected_%s_level_%u_group_%u_src_%08x_dst_%08x_prefix_%08x_declared_%u_produced_%u",
+          decoded.rejection, game_view(memory).u32(game_data_ref("globals.currentLevel")),
+          game_view(memory).u32(game_data_ref("globals.cutsceneGroup")),
+          static_cast<unsigned>(context->r4), static_cast<unsigned>(context->r5),
+          prefix_hash, decoded.declared, decoded.produced);
+      jfg::support_event(line);
+    }
+#ifndef NDEBUG
+    fail_closed_dispatch(state, "cutscene-asset", decoded.rejection, static_cast<unsigned>(context->r4));
+#endif
+    // Release resumes at the original decoder with its complete entry state.
+  }
+#endif
+  if(target==game_code("sdk.osPiStartDma") && state.guest_os_probe && state.mmio_trace &&
+      ((state.native_rom_api && state.diagnostic_host_clock && state.mmio_trace->native_rom_completion) ||
+       (state.cutscene_native_rom_api && state.cutscene_prompt.transition && state.cutscene_loader_thread &&
+        NativeGameMemory({rdram,kRdramSize}).u32(kOsCurrentThread) == state.cutscene_loader_thread))) {
     hle::GuestMemory memory({rdram,kRdramSize},hle::GuestMemory::Layout::native_word_big_endian);
     const auto stack=static_cast<std::uint32_t>(context->r29);
     jfg::boot::NativeRomDmaRequest request{
@@ -2238,7 +2290,9 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
         jfg::boot::complete_native_rom_dma({rdram,kRdramSize},{state.rom,state.rom_size},
           game_data("os.pi_manager"),request,idle)) {
       ++state.native_rom_api_reads;state.native_rom_api_bytes+=request.length;
-      if(state.native_rom_api_reads==1U)jfg::support_event("assets=native-rom-api-active");
+      if(state.native_rom_api_reads==1U)
+        jfg::support_event(state.cutscene_native_rom_api ? "assets=cutscene-native-rom-api-active" :
+                                                          "assets=native-rom-api-active");
       ++state.mmio_trace->execution_io_revision;state.native_fast_ready=false;
       context->r2=0;
       if((state.native_rom_api_reads&1023U)==1U)
@@ -3005,6 +3059,16 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
 #endif
 
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+#if defined(JFG_NATIVE_CUTSCENE_POOL_ENABLED)
+        // Select the private variant only at the ordinary resident-call boundary.
+        // Its generated prologue, continuation handling and mutating tail stay intact.
+        if (auto* pool = state.cutscene_prompt.transition && state.cutscene_native_rom_api &&
+                target_metadata.is_overlay == 0U ? jfg_cutscene_pool_variant(target) : nullptr;
+            pool && state.cutscene_loader_thread && !state.diagnostic_cpu_costs &&
+            NativeGameMemory({rdram, kRdramSize}).u32(kOsCurrentThread) == state.cutscene_loader_thread) {
+          pool(rdram, context);
+        } else
+#endif
         if(target_metadata.is_overlay==0U && state.mmio_trace &&
            state.mmio_trace->direct_mi_mask_access && jfg::boot::direct_mi_mask_function(target,rdram,context)) {
           // Pinned context-save/restore mask accesses use the existing device
@@ -5780,6 +5844,32 @@ extern "C" void jfg_phase9_execution_probe(unsigned section, unsigned pc,
 #endif
   jfg_phase9_execution_probe_slow(section,pc,word,context);
 }
+
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME) && defined(JFG_NATIVE_CUTSCENE_POOL_ENABLED)
+extern "C" void jfg_cutscene_pool_search(unsigned release, unsigned table_base, recomp_context* cpu) {
+  auto* state = g_active_child_state;
+  if (!state || !cpu || !state->cutscene_prompt.transition || !state->cutscene_native_rom_api ||
+      !state->cutscene_loader_thread || !state->execution_fast_profile_ready || state->diagnostic_cpu_costs ||
+      state->guest_eret_boundary || state->execution_fast_revision != *state->io_revision ||
+      state->cpu_count >= state->execution_fast_deadline || state->device_event_stream ||
+      state->instruction_effect_stream.is_open() || state->guest_clock_trace.is_open() ||
+      ((cpu->status_reg & 7U) == 1U && (state->execution_fast_pending & cpu->status_reg & 0xff00U)) ||
+      NativeGameMemory({state->rdram, kRdramSize}).u32(kOsCurrentThread) != state->cutscene_loader_thread) return;
+
+  // For release, the original pool-selection call returns the header index.
+  // Check the complete header address before reading the table or any slot.
+  const auto resident = static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(table_base)));
+  if (release && (cpu->r2 > (kRdramSize - 16U) / 16U || !jfg_native_timing_span_ram(resident, 4))) return;
+  const auto header = release ? resident + cpu->r2 * 16U : cpu->r2;
+  const auto search = release ? jfg::boot::PoolSearch::address : jfg::boot::PoolSearch::best_fit;
+  if (jfg::boot::cutscene_pool_query(state->rdram, kRdramSize, *cpu, search, header)) {
+    static std::atomic_flag release_reported{}, fit_reported{};
+    auto& reported = release ? release_reported : fit_reported;
+    if (!reported.test_and_set(std::memory_order_relaxed))
+      jfg::support_event(release ? "assets=cutscene-native-pool-release" : "assets=cutscene-native-pool-fit");
+  }
+}
+#endif
 
 extern "C" void jfg_phase9_execution_probe_predecoded(unsigned metadata, unsigned pc,
                                           unsigned word, void* context) {

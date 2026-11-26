@@ -3060,6 +3060,54 @@
           "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
           "body_size": 564,
           "entry_offset": 0
+        },
+        "sdk.bzero": {
+          "section_kind": "main",
+          "body_sha256": "ddb7b30f2e08070a5eaafe4e056d5fe4194f18200acb5d618385e973e698b391",
+          "body_size": 156,
+          "entry_offset": 0
+        },
+        "game.inflateCodes": {
+          "section_kind": "main",
+          "body_sha256": "4c6776e51bc48b09cdcf12666d8f98d7286fbcd6650fec26e3915cf6c95b06f2",
+          "body_size": 756,
+          "entry_offset": 0
+        },
+        "game.inflateBuildTable": {
+          "section_kind": "main",
+          "body_sha256": "adeb2214eab48f68ea24ac0dfda6b16182911b93a752e872d3f92c817e4de960",
+          "body_size": 1608,
+          "entry_offset": 0
+        },
+        "game.inflateStored": {
+          "section_kind": "main",
+          "body_sha256": "ded630a41199bdc14f1b0e1b963823ef60fcbda96b25c62e760269d8c545bda7",
+          "body_size": 268,
+          "entry_offset": 0
+        },
+        "game.inflateFixed": {
+          "section_kind": "main",
+          "body_sha256": "312818cf9901cf3c09d9e296f25c6b2306bea08682765e75f085c841dfd6cef5",
+          "body_size": 344,
+          "entry_offset": 0
+        },
+        "game.inflateDynamic": {
+          "section_kind": "main",
+          "body_sha256": "45d2ef57efabfb1adf1d66946fda2fe0d35c5497805b1055864793323afb7e5a",
+          "body_size": 1048,
+          "entry_offset": 0
+        },
+        "game.inflateBlock": {
+          "section_kind": "main",
+          "body_sha256": "4a9a80fe14c45b0ca85fce5032c8450255ccc2977630b475c76a6fc26738594e",
+          "body_size": 260,
+          "entry_offset": 0
+        },
+        "game.rzipUncompress": {
+          "section_kind": "main",
+          "body_sha256": "b58fd74bdd1ff7cbfb7ac395b482e5cd71427f5d6cbf3247ba75d31945c4b818",
+          "body_size": 92,
+          "entry_offset": 0
         }
       },
       "data": {
@@ -9524,6 +9572,54 @@
           "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
           "body_size": 564,
           "entry_offset": 0
+        },
+        "sdk.bzero": {
+          "section_kind": "main",
+          "body_sha256": "ddb7b30f2e08070a5eaafe4e056d5fe4194f18200acb5d618385e973e698b391",
+          "body_size": 156,
+          "entry_offset": 0
+        },
+        "game.inflateCodes": {
+          "section_kind": "main",
+          "body_sha256": "129c0d55473f7464db8caa9df056fd8c866a571b35fa76d8dc03667a419d4332",
+          "body_size": 756,
+          "entry_offset": 0
+        },
+        "game.inflateBuildTable": {
+          "section_kind": "main",
+          "body_sha256": "7e05eb0fce09d1cc42ca2f3fc3cbedc8ee849dce365f5dc5c36566470fa8fa84",
+          "body_size": 1608,
+          "entry_offset": 0
+        },
+        "game.inflateStored": {
+          "section_kind": "main",
+          "body_sha256": "4be7f928822fd44257a26956e606299d1c28e083b3c81b6f619e41e151580c8a",
+          "body_size": 268,
+          "entry_offset": 0
+        },
+        "game.inflateFixed": {
+          "section_kind": "main",
+          "body_sha256": "6ece15b01fc47c425ebc7f3aef133edecde1570d65fcfe4f98c9df2aeb24b696",
+          "body_size": 344,
+          "entry_offset": 0
+        },
+        "game.inflateDynamic": {
+          "section_kind": "main",
+          "body_sha256": "24c440adf509a96f70416d999ca968ca58d29be6e91d01d38eb18b47bcaa4478",
+          "body_size": 1048,
+          "entry_offset": 0
+        },
+        "game.inflateBlock": {
+          "section_kind": "main",
+          "body_sha256": "de1c7add777b112ae8413f539bca39766232face38279fe69b7c78a712974adb",
+          "body_size": 260,
+          "entry_offset": 0
+        },
+        "game.rzipUncompress": {
+          "section_kind": "main",
+          "body_sha256": "16221ddc16b7b8c46cb1e44b065f3988d9d191ef535ba99bfe6be6d4303ef2ec",
+          "body_size": 92,
+          "entry_offset": 0
         }
       },
       "data": {
@@ -15987,6 +16083,54 @@
           "overlay_slot": 14,
           "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
           "body_size": 564,
+          "entry_offset": 0
+        },
+        "sdk.bzero": {
+          "section_kind": "main",
+          "body_sha256": "ddb7b30f2e08070a5eaafe4e056d5fe4194f18200acb5d618385e973e698b391",
+          "body_size": 156,
+          "entry_offset": 0
+        },
+        "game.inflateCodes": {
+          "section_kind": "main",
+          "body_sha256": "5601322bc35f50ec49e613e9eaa639f6416b64019895567551d4c2df09bbe837",
+          "body_size": 756,
+          "entry_offset": 0
+        },
+        "game.inflateBuildTable": {
+          "section_kind": "main",
+          "body_sha256": "ac30265335dc82a88dac9a51dc3ae205471f84bafd761cfe5f3d7706235cca8b",
+          "body_size": 1608,
+          "entry_offset": 0
+        },
+        "game.inflateStored": {
+          "section_kind": "main",
+          "body_sha256": "575cdf9fc240185a324186d74587b8ba04ca4a00ab802149bd639c84be0fadd6",
+          "body_size": 268,
+          "entry_offset": 0
+        },
+        "game.inflateFixed": {
+          "section_kind": "main",
+          "body_sha256": "8ebccaefd33e05b3852451e69229b18272f4b668932a6e15062f896c9e526911",
+          "body_size": 344,
+          "entry_offset": 0
+        },
+        "game.inflateDynamic": {
+          "section_kind": "main",
+          "body_sha256": "3009de3c978882fb7e8093d0c35f02a2482526507f009f9184ebf91f3e605989",
+          "body_size": 1048,
+          "entry_offset": 0
+        },
+        "game.inflateBlock": {
+          "section_kind": "main",
+          "body_sha256": "e5185eae83303503ef3df8b2fd6917516d1a45943b3ec5f7a87f04cd9d844372",
+          "body_size": 260,
+          "entry_offset": 0
+        },
+        "game.rzipUncompress": {
+          "section_kind": "main",
+          "body_sha256": "b4d90d7cb8f0743aec03e8a26fbed3c8400331bb3a2beab4cf9d027444746ac9",
+          "body_size": 92,
           "entry_offset": 0
         }
       },

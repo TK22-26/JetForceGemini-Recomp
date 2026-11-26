@@ -29,24 +29,77 @@ class Source:
 
 OPERATIONS = (("bsp","overlay.collision.accessor"),("split","native.collision_split"),("line","native.collision_line"))
 
-def selected_source(root,operation,alias):
-    from scripts.regional.native_operations import load,source
-    document,_,_=load(root);text,row=source(root,document,operation)
-    return text,Source(alias,row['source'],row['symbol'],row['source_sha256'],text.count('JFG_NATIVE_TIMING_SPAN'))
+def operation_input(root, document, operation, alias):
+    row = document["operations"][operation]
+    # The manifest identifies bytes on disk, including the line endings.
+    text = (root / row["source"]).read_bytes().decode("utf-8")
+    return text, Source(alias, row["source"], row["symbol"], row["source_sha256"],
+                        text.count("JFG_NATIVE_TIMING_SPAN"))
+
+
+def selected_source(root, operation, alias):
+    from scripts.regional.native_operations import load
+    document, _, _ = load(root)
+    return operation_input(root, document, operation, alias)
+
 
 SPAN = re.compile(
     r"    \{ /\* JFG_NATIVE_TIMING_SPAN \*/\n.*?"
     r"    goto jfg_native_span_(\d+)_done;\n    \}\n"
     r"(.*?)jfg_native_span_\1_done:;\n    \}", re.S)
 
+# The generator places each cached alternative immediately ahead of its
+# original instruction stream. Keep the fallback when extracting an untimed leaf.
+CACHED_ALTERNATIVE = re.compile(
+    r"^    \{\n(?:    const uint64_t jfg_addresses\[\] = \{[^\n]*\};\n"
+    r"    static const unsigned char jfg_accesses\[\] = \{[^\n]*\};\n)?"
+    r"    if \(jfg_phase9_(?:cached|register)_timing_span\([^\n]*\)\) \{\n"
+    r"(?:(?!^    goto |^jfg_native_span_|^    \}).*\n)*?"
+    r"    goto (jfg_native_span_\d+_cached_done_\d+);\n    \}\n    \}\n",
+    re.M)
+
+
+COUNTED_ALTERNATIVE = re.compile(
+    r"^(L_[0-9a-fA-F]{8}:\n)    \{ /\* JFG_CACHED_INTEGER_LOOP \*/\n"
+    r"        static const unsigned accesses\[\] = \{[^\n]+\};\n"
+    r"        unsigned iterations = [^\n]*jfg_phase9_cached_integer_loop\([^\n]+;\n"
+    r"        if \(iterations\) \{\n            do \{\n(?:                [^{}\n]+\n)+"
+    r"            \} while \(--iterations\);\n            goto (L_[0-9a-fA-F]{8});\n"
+    r"        \}\n    \}\n", re.M)
+
+
+def original_instructions(body: str) -> str:
+    def enter_fallback(match):
+        if match[1] != match[2] + ":\n":
+            raise ValueError("Mismatched counted-loop entry")
+        return match[1]
+    body = COUNTED_ALTERNATIVE.sub(enter_fallback, body)
+    body = re.sub(r"^extern unsigned jfg_phase9_cached_integer_loop\([^;\n]+\);\n",
+                  "", body, flags=re.M)
+    labels = []
+    def remove(match):
+        labels.append(match[1])
+        return ""
+    body = CACHED_ALTERNATIVE.sub(remove, body)
+    for label in labels:
+        marker = label + ":;\n"
+        if body.count(marker) != 1:
+            raise ValueError("Incomplete cached timing alternative")
+        body = body.replace(marker, "", 1)
+    return re.sub(r"^extern int jfg_phase9_(?:cached|register)_timing_span\([^;\n]+\);\n",
+                  "", body, flags=re.M)
+
+
 def extract(source: str, spec: Source, calls=None) -> str:
     if hashlib.sha256(source.encode()).hexdigest() != spec.sha256:
         raise ValueError(f"Unqualified collision source: {spec.filename}")
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     if source.count("RECOMP_FUNC void " + spec.symbol + "(") != 1:
         raise ValueError("Unexpected collision entry definition")
     body, count = SPAN.subn(lambda match: match[2], source)
     if count != spec.spans or count != source.count("JFG_NATIVE_TIMING_SPAN"):
         raise ValueError("Incomplete collision span extraction")
+    body = original_instructions(body)
     body = re.sub(r"^jfg_native_span_\d+_fallback_\d+:\s*\n", "", body, flags=re.M)
     body = re.sub(r"^\s*jfg_phase9_execution_probe_predecoded\([^\n]*\);\n",
                   "\n", body, flags=re.M)
@@ -61,14 +114,13 @@ def extract(source: str, spec: Source, calls=None) -> str:
     return body
 
 def generate(root: Path, output: Path) -> dict:
-    from scripts.regional.native_operations import load,source
+    from scripts.regional.native_operations import load
     document,_,_=load(root)
     calls={document['operations'][operation]['entry_pc']:target for operation,target in
         (("overlay.collision.accessor","bounded"),("native.collision_split","split_core"),("native.collision_line","line_core"))}
     parts, receipts = [], []
     for alias,operation in OPERATIONS:
-        text,row=source(root,document,operation)
-        spec=Source(alias,row['source'],row['symbol'],row['source_sha256'],text.count('JFG_NATIVE_TIMING_SPAN'))
+        text, spec = operation_input(root, document, operation, alias)
         body = extract(text, spec, calls)
         parts.append(body)
         receipts.append({"operation":operation,"file":spec.filename,"source_sha256":spec.sha256,
