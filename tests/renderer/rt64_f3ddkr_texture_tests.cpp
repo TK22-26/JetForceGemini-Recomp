@@ -6,6 +6,8 @@
 #include "jfg/renderer/presentation_identity.hpp"
 #include "jfg/renderer/level_solid_core.hpp"
 #include "jfg/renderer/actor_lod_presentation.hpp"
+#include "jfg/renderer/enhanced_lighting.hpp"
+#include "jfg/runtime/guest_memory_view.hpp"
 
 #include "hle/rt64_application.h"
 #include "hle/rt64_interpreter.h"
@@ -49,6 +51,17 @@ void enhanced_shadow_collection_case() {
     auto frame=jfg::collect_enhanced_shadows(work,samples,previous);
     require(frame&&frame->unresolved_draws==0&&frame->actors.size()==1&&frame->draws.size()==1,
             "complete caster/receiver geometry must form one enhanced shadow");
+    require(frame->suppressed.empty(),"a resolved receiver must not be omitted");
+    {
+        // A receiver drawn into a target Enhanced does not shade is omitted,
+        // not left to the original pipeline, and is not a qualification error.
+        work.fbPairs[0].colorImage.width=160;
+        const auto omitted=jfg::collect_enhanced_shadows(work,samples,previous);
+        work.fbPairs[0].colorImage.width=320;
+        require(omitted&&omitted->unresolved_draws==0&&omitted->draws.empty()&&
+                omitted->suppressed.size()==1&&omitted->suppressed[0][0]==3,
+                "receivers in unsupported targets must be omitted in Enhanced");
+    }
     require(frame->vertices[0].previous[0]==-2&&frame->actors[0].caster_count==3&&frame->vertices.size()==9,
             "shadow geometry must retain actual presentation pose endpoints");
     require(frame->actors[0].bounds[2]>=128&&frame->draws[0].first_index==3,
@@ -107,6 +120,9 @@ void enhanced_shadow_collection_case() {
     frame=jfg::collect_enhanced_shadows(work,samples,previous);
     require(frame&&frame->unresolved_draws==1&&frame->draws.empty(),
             "a reflected actor cannot silently substitute for missing caster geometry");
+    // AUDIT-20261124 C1: Enhanced never draws the original shadow pipeline.
+    require(frame->suppressed.size()==1&&frame->suppressed[0][0]==3&&frame->suppressed[0][1]==3,
+            "an unresolved receiver is omitted, never drawn as the original shadow");
     samples[0].key[0]=4;samples[1].key[3]=10;
     frame=jfg::collect_enhanced_shadows(work,samples,previous);
     require(frame&&frame->unresolved_draws==1,"caster geometry from different views must be rejected");
@@ -738,12 +754,53 @@ void native_screen_effect_copy_case() {
     require(!rdp.jfgNativeScreenEffectCopy(),"Other alpha/blend materials must not broaden screen-effect eligibility");
 }
 
+// Enhanced lightPrepare sees the selector's main light without nearby-light
+// attenuation, only when the bytes are exactly that attenuated output, and the
+// game's bytes are restored afterwards.
+static void enhanced_main_light_case() {
+    std::vector<std::uint8_t> bytes(64U*1024U);
+    jfg::GuestMemory ram(bytes);
+    const std::uint32_t params=0x80001000U,header=0x80002000U;
+    const auto main_light=[&](std::uint32_t word,std::uint8_t shift,std::uint8_t sum,std::uint8_t range,std::uint8_t base){
+        ram.put16(params+0x20U,static_cast<std::uint16_t>(word>>16U));ram.put16(params+0x22U,static_cast<std::uint16_t>(word));
+        ram.put8(params+0x24U,shift);ram.put8(params+0x25U,sum);ram.put8(params+0x26U,range);ram.put8(params+0x27U,base);};
+    // Mizar: ambient 255 from params +0x0C/+0x0D, one eye-beam light of intensity 254.
+    ram.put8(params+0x0CU,0xFF);ram.put8(params+0x0DU,0xFF);ram.put16(params+0x0EU,2);
+    ram.put8(params+0x30U+0x15U,0xFE);
+    main_light(0,0,0x40,0,0x40);  // (319-254)*255>>8 = 64
+    const auto attenuated=bytes;
+    auto light=jfg::enhanced_prepare_main_light(ram,params,header);
+    require(light&&ram.u8(params+0x25U)==0xFF&&ram.u8(params+0x27U)==0xFF&&ram.u8(params+0x26U)==0,
+            "Enhanced keeps the authored ambient beside an effect light");
+    jfg::enhanced_finish_main_light(ram,*light);
+    require(bytes==attenuated,"the game's attenuated bytes are restored after lightPrepare");
+    // Level-header main light with a directional range and shift, two nearby lights.
+    ram.put8(header+0xDFU,1);ram.put8(header+0xDCU,0x60);ram.put8(header+0xDBU,0xE0);
+    ram.put16(params+0x0EU,3);ram.put8(params+0x30U+0x15U,0x30);ram.put8(params+0x50U+0x15U,0xA3);
+    const std::uint32_t factor=319U-0xA3U,base=(factor*0x60U)>>8U,range=(factor*0x80U)>>8U;
+    main_light(range<<2U,2,static_cast<std::uint8_t>(base+range),static_cast<std::uint8_t>(range),static_cast<std::uint8_t>(base));
+    light=jfg::enhanced_prepare_main_light(ram,params,header);
+    require(light&&ram.u8(params+0x25U)==0xE0&&ram.u8(params+0x26U)==0x80&&ram.u8(params+0x27U)==0x60&&
+            ram.u32(params+0x20U)==(0x80U<<2U),"Enhanced recomputes the level main light exactly");
+    jfg::enhanced_finish_main_light(ram,*light);
+    // Unattenuated, or written by other code: left alone.
+    main_light(0x80U<<2U,2,0xE0,0x80,0x60);
+    auto before=bytes;
+    require(!jfg::enhanced_prepare_main_light(ram,params,header)&&bytes==before,"an unscaled main light is unchanged");
+    main_light(0,2,0x33,0x11,0x22);before=bytes;
+    require(!jfg::enhanced_prepare_main_light(ram,params,header)&&bytes==before,"a main light from other code is unchanged");
+    ram.put16(params+0x0EU,1);before=bytes;
+    require(!jfg::enhanced_prepare_main_light(ram,params,header)&&bytes==before,"no nearby lights, no change");
+    require(!jfg::enhanced_prepare_main_light(ram,0x00001000U,header),"invalid parameters are rejected");
+}
+
 int main() {
     native_screen_effect_copy_case();
     menu_icon_alpha_case(false,true);menu_icon_alpha_case(true,true);menu_icon_alpha_case(false,false);
     level_solid_core_draw_case();
     level_solid_core_case();
     enhanced_shadow_collection_case();
+    enhanced_main_light_case();
     reflection_culling_case(false, 320);
     reflection_culling_case(true, 320);
     reflection_culling_case(true, 64);

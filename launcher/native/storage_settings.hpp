@@ -7,6 +7,8 @@
 
 namespace jfg::frontend {
 inline constexpr UINT kStorageState = WM_APP + 41;
+inline constexpr ULONG_PTR kOriginalBugFixesApply = 0x4a464742U;
+inline constexpr UINT_PTR kOriginalBugFixesOff = 8U;
 inline constexpr ULONG_PTR kStorageApply = 0x4a464753U;
 struct StorageRequest { wchar_t directory[32768]{}; };
 inline std::filesystem::path portable_root(const std::filesystem::path& launcher) {

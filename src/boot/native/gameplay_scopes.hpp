@@ -1,6 +1,8 @@
 #pragma once
 #include "runtime_services.hpp"
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+#include "rain_capture.hpp"
+#include "reticle_capture.hpp"
 #include "weapon_hud_scope.hpp"
 #endif
 namespace jfg::boot::native::detail {
@@ -211,6 +213,20 @@ public:
   DiagnosticWeatherScope(State& state,std::uint32_t target,const recomp_context& context):
       state_(state),context_(context) {
     constexpr auto weather_module=jfg::game::linked::descriptor.sections[game_module(OriginalModule::starfield)];
+    if (target == game_code("game.cpuLine") && state.gameplay_trace && diagnostic_weather() &&
+        static_cast<std::uint32_t>(context.r31) == game_code("game.rainFastDraw") + 0x19CU) {
+      NativeGameMemory ram({state.rdram,kRdramSize});
+      const auto stack = static_cast<std::uint32_t>(context.r29);
+      const auto next = static_cast<std::uint32_t>(context.r17);
+      if (next >= 12U && ram.valid(next - 12U,12U) && ram.valid(stack,0x20U)) {
+        state.gameplay_trace.event("rain-stroke", {state.vi_retraces,
+          static_cast<std::uint32_t>(context.r4), static_cast<std::uint32_t>(context.r16), next - 12U,
+          static_cast<std::uint32_t>(context.r7), ram.u32(stack+0x10U), ram.u32(stack+0x14U),
+          ram.u32(stack+0x18U), ram.u32(stack+0x1CU), ram.u32(next-12U),
+          ram.u32(next-8U), ram.u32(next-4U)});
+      }
+      return;
+    }
     const bool ordinary=target==game_code("game.setupWeather") || target==game_code("game.doWeather") ||
       target==game_code("game.weatherDrawPrimary") || target==game_code("game.weatherDrawSecondary") || target==game_code("game.mainCPUeffects") ||
       target==game_code("game.rainFastDraw") || (target>=weather_module.linked_address && target-weather_module.linked_address<weather_module.text_size);
@@ -425,10 +441,10 @@ class ModernCrawlDirectionScope {
   State& state_;std::uint32_t actor_=0,control_=0;std::uint8_t direction_=0;unsigned port_=4;
 public:
   ModernCrawlDirectionScope(State& state,std::uint32_t target,const recomp_context& context):state_(state) {
+    if(target!=game_code("game.controlWalkingBack") || !state.rdram ||
+       !state.modern_controls_active || state.pc_input_blocked)return;
     const auto port=modern_actor_port(state,static_cast<std::uint32_t>(context.r4));
-    if(!modern_controls_selected(state,port))return;
-    if(target!=game_code("game.controlWalkingBack") || !state.rdram || !state.modern_controls_active ||
-       !state.modern_controls[port].enabled || state.pc_input_blocked ||
+    if(!modern_controls_selected(state,port) || !state.modern_controls[port].enabled ||
        !state.controller_ports.samples[port].connected)return;
     const auto& frame=state.pc_frames[port];
     if(!frame.connected || !(frame.modern_flags&jfg::kModernActionsFlag) ||
@@ -456,6 +472,144 @@ public:
       ram.put16(control_+game_member("layout.playerControl.movement"),static_cast<std::uint16_t>(0x200U|direction_));
     }
   }
+};
+#endif
+
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+// objPrintCustomObject(actor in a0) owns the matrices its custom draw emits.
+// Track the actor for the duration of the call (nested prints restore it).
+class CustomPrintScope {
+  State& state_;bool active_=false;std::uint32_t previous_=0;std::array<std::uint32_t,2> previous_cat_{};
+public:
+  CustomPrintScope(State& state,std::uint32_t target,const recomp_context& context):state_(state) {
+    if(target!=game_code("owner.native.objPrintCustomObject"))return;
+    active_=true;previous_=state.custom_print_actor;previous_cat_=state.custom_matrix_cat;
+    state.custom_print_actor=static_cast<std::uint32_t>(context.r4);
+    state.custom_matrix_cat={};
+  }
+  ~CustomPrintScope(){ if(active_){state_.custom_print_actor=previous_;state_.custom_matrix_cat=previous_cat_;} }
+  CustomPrintScope(const CustomPrintScope&)=delete;
+  CustomPrintScope& operator=(const CustomPrintScope&)=delete;
+};
+#endif
+
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+// Traced-only evidence: logs calls to requested guest functions (effect line
+// queues, particle allocation, screen fades, lights) with caller, arguments,
+// two stack arguments and the active custom/print actor.
+inline void diagnostic_trace_call(State& state,std::uint32_t target,const recomp_context& context) {
+  if(state.diagnostic_trace_calls.empty() || !state.gameplay_trace || !state.rdram)return;
+  if(std::find(state.diagnostic_trace_calls.begin(),state.diagnostic_trace_calls.end(),target)==
+     state.diagnostic_trace_calls.end())return;
+  const std::array<std::uint32_t,2> key{target,static_cast<std::uint32_t>(context.r31)};
+  auto found=std::find_if(state.diagnostic_trace_call_counts.begin(),state.diagnostic_trace_call_counts.end(),
+      [&](const auto& entry){return entry.first==key;});
+  if(found==state.diagnostic_trace_call_counts.end()) {
+    if(state.diagnostic_trace_call_counts.size()>=1024U)return;
+    state.diagnostic_trace_call_counts.push_back({key,0U});found=std::prev(state.diagnostic_trace_call_counts.end());
+  }
+  const auto count=++found->second;
+  // First calls plus a steady sample, so per-frame values can be followed over time.
+  if(count>64U && (count%8U)!=0U)return;
+  NativeGameMemory ram({state.rdram,kRdramSize});
+  const auto stack=static_cast<std::uint32_t>(context.r29);
+  state.gameplay_trace.event("traced-call",{state.vi_retraces,target,static_cast<std::uint32_t>(context.r31),
+      static_cast<std::uint32_t>(context.r4),static_cast<std::uint32_t>(context.r5),
+      static_cast<std::uint32_t>(context.r6),static_cast<std::uint32_t>(context.r7),
+      ram.u32(stack+0x10U),ram.u32(stack+0x14U),state.custom_print_actor,state.diagnostic_printing_actor,count});
+  // The first words behind the a1/a2 pointers (light parameters, particle state).
+  const auto words=[&](std::uint32_t pointer,unsigned index) -> std::uint64_t {
+    const auto address=pointer+index*4U;
+    return (pointer&3U) || (pointer&0xFF000000U)!=0x80000000U ? 0U : ram.u32(address);
+  };
+  const auto a1=static_cast<std::uint32_t>(context.r5),a2=static_cast<std::uint32_t>(context.r6);
+  state.gameplay_trace.event("traced-call-memory",{state.vi_retraces,target,static_cast<std::uint32_t>(context.r31),
+      words(a1,0),words(a1,1),words(a1,2),words(a1,3),words(a1,4),words(a1,5),
+      words(a2,0),words(a2,1),words(a2,2),words(a2,3),words(a2,4),words(a2,5)});
+  // The rest of a 0x80-byte block behind a2 (lightPrepare's light records).
+  for(unsigned row=0;row<2U;++row)
+    state.gameplay_trace.event("traced-call-block",{state.vi_retraces,target,static_cast<std::uint32_t>(context.r31),row,
+        words(a2,6U+row*13U),words(a2,7U+row*13U),words(a2,8U+row*13U),words(a2,9U+row*13U),
+        words(a2,10U+row*13U),words(a2,11U+row*13U),words(a2,12U+row*13U),words(a2,13U+row*13U),
+        words(a2,14U+row*13U),words(a2,15U+row*13U),words(a2,16U+row*13U),words(a2,17U+row*13U),
+        words(a2,18U+row*13U)});
+}
+// Traced-only JFG_DIAGNOSTIC_SCOPE_CALLS: log every call made while one of the
+// listed guest functions runs (with the scope's a0-a3), to find what an
+// unnamed draw routine emits.
+class DiagnosticScopeCalls {
+  State& state_;bool scope_=false;std::array<std::uint32_t,5> previous_{};
+public:
+  DiagnosticScopeCalls(State& state,std::uint32_t target,const recomp_context& context):state_(state) {
+    if(state.diagnostic_scope_calls.empty() || !state.gameplay_trace || !state.rdram)return;
+    if(std::find(state.diagnostic_scope_calls.begin(),state.diagnostic_scope_calls.end(),target)!=
+       state.diagnostic_scope_calls.end()) {
+      scope_=true;previous_=state.diagnostic_scope;
+      state.diagnostic_scope={target,static_cast<std::uint32_t>(context.r4),static_cast<std::uint32_t>(context.r5),
+          static_cast<std::uint32_t>(context.r6),static_cast<std::uint32_t>(context.r7)};
+      return;
+    }
+    if(!state.diagnostic_scope[0])return;
+    const std::array<std::uint32_t,3> key{state.diagnostic_scope[0],target,static_cast<std::uint32_t>(context.r31)};
+    auto found=std::find_if(state.diagnostic_scope_counts.begin(),state.diagnostic_scope_counts.end(),
+        [&](const auto& entry){return entry.first==key;});
+    if(found==state.diagnostic_scope_counts.end()) {
+      if(state.diagnostic_scope_counts.size()>=1024U)return;
+      state.diagnostic_scope_counts.push_back({key,0U});found=std::prev(state.diagnostic_scope_counts.end());
+    }
+    const auto count=++found->second;
+    if(count>32U && (count%64U)!=0U)return;
+    state.gameplay_trace.event("scope-call",{state.vi_retraces,state.diagnostic_scope[0],state.diagnostic_scope[3],
+        target,static_cast<std::uint32_t>(context.r31),static_cast<std::uint32_t>(context.r4),
+        static_cast<std::uint32_t>(context.r5),static_cast<std::uint32_t>(context.r6),
+        static_cast<std::uint32_t>(context.r7),count});
+  }
+  ~DiagnosticScopeCalls(){ if(scope_)state_.diagnostic_scope=previous_; }
+  DiagnosticScopeCalls(const DiagnosticScopeCalls&)=delete;
+  DiagnosticScopeCalls& operator=(const DiagnosticScopeCalls&)=delete;
+};
+#endif
+
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+// Traced-only evidence: names every function called while objPrintObject draws
+// an actor of a requested behavior type, with its caller and first arguments,
+// so a custom draw's matrix and vertex producers are identified from the
+// running game rather than guessed (RENDER-MIZAR-SLAM).
+class DiagnosticPrintScope {
+  State& state_;bool scope_=false;std::uint32_t previous_=0;
+public:
+  DiagnosticPrintScope(State& state,std::uint32_t target,const recomp_context& context):state_(state) {
+    if(state.diagnostic_print_types.empty() || !state.gameplay_trace || !state.rdram)return;
+    if(target==game_code("game.objPrintObject")) {
+      scope_=true;previous_=state.diagnostic_printing_actor;
+      // objPrintObject receives its actor in a3 (see CameraHelperPresentationScope).
+      state.diagnostic_printing_actor=static_cast<std::uint32_t>(context.r7);
+      return;
+    }
+    const auto actor=state.diagnostic_printing_actor;
+    if(!actor)return;
+    NativeGameMemory ram({state.rdram,kRdramSize});
+    const auto type=ram.u16(actor+game_member("layout.actor.type"));
+    if(std::find(state.diagnostic_print_types.begin(),state.diagnostic_print_types.end(),type)==
+       state.diagnostic_print_types.end())return;
+    const std::array<std::uint32_t,3> key{type,target,static_cast<std::uint32_t>(context.r31)};
+    auto found=std::find_if(state.diagnostic_print_counts.begin(),state.diagnostic_print_counts.end(),
+        [&](const auto& entry){return entry.first==key;});
+    if(found==state.diagnostic_print_counts.end()) {
+      if(state.diagnostic_print_counts.size()>=512U)return;
+      state.diagnostic_print_counts.push_back({key,0U});found=std::prev(state.diagnostic_print_counts.end());
+    }
+    const auto count=++found->second;
+    if(count<=4U || (count&(count-1U))==0U)
+      state.gameplay_trace.event("print-call",{state.vi_retraces,type,actor,target,
+          static_cast<std::uint32_t>(context.r31),static_cast<std::uint32_t>(context.r4),
+          static_cast<std::uint32_t>(context.r5),static_cast<std::uint32_t>(context.r6),
+          static_cast<std::uint32_t>(context.r7),count,
+          ram.u32(actor+game_member("layout.actor.control")),ram.u32(actor+game_member("layout.actor.models"))});
+  }
+  ~DiagnosticPrintScope(){ if(scope_)state_.diagnostic_printing_actor=previous_; }
+  DiagnosticPrintScope(const DiagnosticPrintScope&)=delete;
+  DiagnosticPrintScope& operator=(const DiagnosticPrintScope&)=delete;
 };
 #endif
 

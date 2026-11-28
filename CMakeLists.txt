@@ -12,7 +12,7 @@ endif()
 
 project(
     jfg_recomp
-    VERSION 1.5.0
+    VERSION 1.5.1
     DESCRIPTION "ROM-free host scaffolding for a Jet Force Gemini native recompilation"
     LANGUAGES C CXX
 )
@@ -128,6 +128,14 @@ if(WIN32)
     target_compile_features(jfg-support-capture PRIVATE cxx_std_20)
     target_link_libraries(jfg-support-capture PRIVATE dbghelp psapi)
     jfg_set_project_warnings(jfg-support-capture)
+    # Windows Error Reporting runtime exception module: crash capture without a
+    # debugger monitor (include/jfg/runtime/support_wer.hpp).
+    add_library(jfg-wer-capture SHARED src/app/support_wer_capture.cpp)
+    target_include_directories(jfg-wer-capture PRIVATE include)
+    target_compile_features(jfg-wer-capture PRIVATE cxx_std_20)
+    target_compile_definitions(jfg-wer-capture PRIVATE UNICODE _UNICODE)
+    target_link_libraries(jfg-wer-capture PRIVATE psapi)
+    jfg_set_project_warnings(jfg-wer-capture)
     if(BUILD_TESTING AND JFG_BUILD_TESTS)
         add_executable(jfg-mouse-input-diagnostics-tests tests/runtime/mouse_input_diagnostics_tests.cpp)
         target_include_directories(jfg-mouse-input-diagnostics-tests PRIVATE include)
@@ -146,14 +154,18 @@ if(WIN32)
         endif()
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
         add_test(NAME jfg.support_capture COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verification/test_support_capture.py"
-            --fixture "$<TARGET_FILE:jfg-support-fixture>" --capture "$<TARGET_FILE:jfg-support-capture>")
-        set_tests_properties(jfg.support_capture PROPERTIES TIMEOUT 45)
+            --fixture "$<TARGET_FILE:jfg-support-fixture>" --capture "$<TARGET_FILE:jfg-support-capture>"
+            --wer "$<TARGET_FILE:jfg-wer-capture>")
+        set_tests_properties(jfg.support_capture PROPERTIES TIMEOUT 120)
     endif()
 endif()
 option(JFG_SUPPORT_SYMBOLS "Keep matching local symbols for support stack traces" OFF)
 if(MSVC AND JFG_SUPPORT_SYMBOLS)
     add_compile_options(/Zi)
-    add_link_options(/DEBUG /INCREMENTAL:NO)
+    # /DEBUG silently changes the release defaults to /OPT:NOREF,NOICF. Keep
+    # symbols without retaining unreferenced code or one copy per generated
+    # translation unit of identical static helpers (AUDIT-20261124 S2).
+    add_link_options(/DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RomCatalog.cmake")
@@ -242,6 +254,7 @@ target_link_libraries(jfg PRIVATE jfg_runtime)
 target_compile_features(jfg PRIVATE cxx_std_20)
 jfg_set_project_warnings(jfg)
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/OriginalRspTiming.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/NativeTargets.cmake")
 
 if(BUILD_TESTING AND JFG_BUILD_TESTS)

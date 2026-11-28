@@ -1,9 +1,186 @@
 #include "jfg/renderer/interpolation_history.hpp"
+#include "jfg/renderer/sprite_list_motion.hpp"
 #include "jfg/renderer/interpolation_bridge.hpp"
 #include <cstdlib>
 #include <limits>
 static void require(bool value) { if (!value) std::abort(); }
 int main() {
+    {
+        jfg::PresentationMesh sight;
+        sight.positions={{{0,0,0}},{{0.01f,0.01f,0}}};
+        sight.matrix={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        sight.key={1,2,3};
+        auto moved=sight;moved.matrix[13]=0.81f;
+        jfg::PresentationHistory ordinary;
+        ordinary.record({sight},10,true);
+        require(!ordinary.record({moved},14,true).transforms[0].matched);
+        sight.controller_sight=moved.controller_sight=true;
+        jfg::PresentationHistory aiming;
+        aiming.record({sight},10,true);
+        require(aiming.record({moved},14,true).transforms[0].matched);
+        // Raw model displacement and depth can change by more than the
+        // scenery thresholds while the same four sight triangles remain onscreen.
+        auto flick=moved;
+        flick.matrix[12]=8.0f;
+        flick.matrix[15]=3.0f;
+        require(jfg::continuous_presentation_motion(moved,flick));
+        jfg::PresentationHistory depth_history;
+        depth_history.record({moved},30,true);
+        const auto forward=depth_history.record({flick},34,true).transforms[0];
+        const auto backward=depth_history.record({moved},38,true).transforms[0];
+        require(forward.matched && backward.matched);
+        for (float phase:{0.0f,0.125f,0.5f,0.875f,1.0f}) {
+            const float a=forward.matrix_weight(phase), b=backward.matrix_weight(phase);
+            // Interpolate clip X and W, then perform the same perspective divide as the GPU.
+            const float x=8.0f*a/(1.0f-a+3.0f*a);
+            const float y=8.0f*(1.0f-b)/(3.0f*(1.0f-b)+b);
+            require(std::abs(x-(8.0f/3.0f)*phase)<0.00001f);
+            require(std::abs(y-(8.0f/3.0f)*(1.0f-phase))<0.00001f);
+        }
+        flick.controller_sight=false;
+        require(!jfg::continuous_presentation_motion(moved,flick));
+        flick.controller_sight=true;
+        flick.matrix[15]=-1.0f;
+        require(!jfg::continuous_presentation_motion(moved,flick));
+        sight.key.push_back(78);
+        require(!aiming.record({sight},18,true).transforms[0].matched);
+        // The same RT64 slot can hold an unrelated HUD sprite on the very next draw.
+        moved.reset_for_draw();
+        require(!moved.controller_sight && moved.key.empty() && moved.positions.empty());
+        moved.key={1,2,3};
+        moved.positions=sight.positions;
+        moved.matrix=sight.matrix;
+        moved.matrix[13]=0.81f;
+        require(!ordinary.record({sight},18,true).transforms[0].matched);
+        require(!ordinary.record({moved},22,true).transforms[0].matched);
+    }
+    {
+        const jfg::PresentationSpriteClip clip{0,1,92,288,220,600,600};
+        jfg::SpriteRows previous{clip,{}},current{clip,{}};
+        std::vector<jfg::PresentationMesh> meshes(4);
+        jfg::PresentationHistoryFrame frame;
+        frame.source_interval={4,60};
+        frame.transforms.resize(4);
+        for (unsigned i=0;i<4;++i) {
+            const float y=0.14f*i;
+            previous.rows.push_back({i,i%3,
+                {0.1f,0,0,0,0,0.09f,0,0,0,0,1,0,-0.6f,y,0,1}});
+        }
+        for (unsigned i=0;i<4;++i) {
+            const auto& old=previous.rows[(i+3)%4];
+            const float y=old.y()+0.03f;
+            auto& mesh=meshes[i];
+            mesh.positions={{{0,0,0}},{{1,1,0}}};
+            mesh.matrix={0.1f,0,0,0,0,0.09f,0,0,0,0,1,0,-0.6f,y,0,1};
+            mesh.complete_local_topology=true;
+            current.rows.push_back(*jfg::sprite_row(i,old.asset==0?8U:old.asset,mesh));
+        }
+        require(jfg::match_rotated_sprite_rows(previous,current,meshes,frame)==4);
+        for(unsigned i=0;i<4;++i)
+            require(std::abs(frame.transforms[i].previous[13]-previous.rows[(i+3)%4].y())<1.0e-5f);
+        frame.transforms.assign(4,{});
+        auto wrapped=current;
+        wrapped.rows.front().transform[13]+=0.6f;
+        require(!jfg::match_rotated_sprite_rows(previous,wrapped,meshes,frame));
+        auto different_clip=current;
+        different_clip.clip.left++;
+        require(!jfg::match_rotated_sprite_rows(previous,different_clip,meshes,frame));
+        current.rows[2].asset=99;
+        require(!jfg::match_rotated_sprite_rows(previous,current,meshes,frame));
+    }
+    {
+        const jfg::PresentationSpriteClip clip{0,1,92,288,220,600,600};
+        jfg::SpriteRows old{clip,{}},now{clip,{}};
+        std::vector<jfg::PresentationMesh> meshes(4);
+        jfg::PresentationHistoryFrame frame;
+        frame.transforms.resize(4);
+        frame.source_interval={3,60};
+        for (unsigned i=0;i<4;++i) {
+            auto& mesh=meshes[i];
+            mesh.positions={{{0,0,0}},{{1,1,0}}};
+            mesh.matrix={0.1f,0,0,0,0,0.1f,0,0,0,0,1,0,-0.6f,0.12f*i,0,1};
+            const auto prior=mesh.matrix;
+            old.rows.push_back(*jfg::sprite_row(i,i%3,mesh));
+            mesh.matrix[13]+=0.04f;
+            now.rows.push_back(*jfg::sprite_row(i,i==2?7U:i%3,mesh));
+            if (i!=2) frame.transforms[i]={prior,true};
+        }
+        require(jfg::match_rotated_sprite_rows(old,now,meshes,frame)==1);
+        require(frame.transforms[2].previous==old.rows[2].transform);
+        frame.transforms[2]={};
+        now.rows[1].asset=8U;
+        require(!jfg::match_rotated_sprite_rows(old,now,meshes,frame));
+    }
+    {
+        // Two different weapons establish the signed displacement around the half-slot boundary.
+        const jfg::PresentationSpriteClip clip{0,1,92,288,220,600,600};
+        for (float travel:{13.0f,13.5f,14.0f}) {
+            jfg::SpriteRows old{clip,{}},now{clip,{}};
+            std::vector<jfg::PresentationMesh> meshes(4);
+            jfg::PresentationHistoryFrame frame;
+            frame.source_interval={3,60};
+            frame.transforms.resize(4);
+            const unsigned prior_assets[]{1,2,3,1},new_assets[]{3,1,4,3};
+            for (unsigned i=0;i<4;++i) {
+                auto& mesh=meshes[i];
+                mesh.positions={{{0,0,0}},{{1,1,0}}};
+                mesh.matrix={0.1f,0,0,0,0,0.1f,0,0,0,0,1,0,-0.6f,(27.0f*i-32.0f)/200.0f,0,1};
+                old.rows.push_back(*jfg::sprite_row(i,prior_assets[i],mesh));
+                mesh.matrix[13]+=(travel-27.0f)/200.0f;
+                now.rows.push_back(*jfg::sprite_row(i,new_assets[i],mesh));
+            }
+            require(jfg::match_rotated_sprite_rows(old,now,meshes,frame)==4);
+            for (unsigned i=0;i<4;++i)
+                require(std::abs(frame.transforms[i].previous[13]-(now.rows[i].y()-travel/200.0f))<1e-5f);
+        }
+    }
+    {
+        // Moving downward recycles the last row to the leading edge. The three
+        // remaining rows overlap their previous positions at a different sorted rank.
+        const jfg::PresentationSpriteClip clip{0,1,92,288,220,600,600};
+        jfg::SpriteRows old{clip,{}},now{clip,{}};
+        for (unsigned i=0;i<4;++i) {
+            const float y=0.12f*i;
+            old.rows.push_back({i,i+1,
+                {0.1f,0,0,0,0,0.08f,0,0,0,0,1,0,-0.6f,y,0,1}});
+        }
+        std::vector<jfg::PresentationMesh> meshes(4);
+        const unsigned assets[]={2,3,5,3};
+        const int ranks[]={1,2,0,-1};
+        for (unsigned i=0;i<4;++i) {
+            const float y=0.12f*ranks[i]+0.025f;
+            auto& m=meshes[i];m.positions={{{0,0,0}},{{1,1,0}}};
+            m.matrix={0.1f,0,0,0,0,0.08f,0,0,0,0,1,0,-0.6f,y,0,1};
+            now.rows.push_back(*jfg::sprite_row(i,assets[i],m));
+        }
+        jfg::PresentationHistoryFrame frame;frame.source_interval={4,60};frame.transforms.resize(4);
+        require(jfg::match_rotated_sprite_rows(old,now,meshes,frame)==4);
+        for (unsigned i=0;i<4;++i)
+            require(std::abs(frame.transforms[i].previous[13]-0.12f*ranks[i])<1.0e-5f);
+        // One unchanged weapon keeps its draw slot. Its independent row motion
+        // still corroborates the unchanged weapon that switched draw slots.
+        std::swap(now.rows[1],now.rows[2]);
+        frame.transforms.assign(4,{});
+        require(jfg::match_rotated_sprite_rows(old,now,meshes,frame)==4);
+        // Narrow icons need not overlap their previous pixels during a rapid scroll.
+        for (auto& mesh:meshes) mesh.positions[1][1]=0.01f;
+        for (auto& row:now.rows) row=*jfg::sprite_row(row.matrix,row.asset,meshes[row.matrix]);
+        old.rows.pop_back();
+        frame.transforms.assign(4,{});
+        require(jfg::match_rotated_sprite_rows(old,now,meshes,frame)==4);
+    }
+    {
+        jfg::PresentationHistory history;
+        constexpr unsigned hz = 46'875'000;
+        history.record({}, 10, true, false, {11, 7'835'200, hz});
+        history.record({}, 12, false, false, {13, 9'402'240, hz});
+        const auto frame = history.record({}, 14, true, false, {15, 10'969'280, hz});
+        require(frame.source_interval.ticks == 4);
+        require(frame.source_interval.elapsed_cycles == 3'134'080);
+        require(frame.source_interval.count_frequency == hz);
+        const auto cut = history.record({}, 29, true, false, {30, 22'722'080, hz});
+        require(!cut.source_interval);
+    }
     {
         const jfg::PresentationInterval pal{3U,50U};
         int counters=0;
@@ -45,7 +222,16 @@ int main() {
         jfg::publish_presentation_snapshot(&owner,frame);
         require(!jfg::presentation_next_scene_due(100U,7U,120U));
         require(jfg::presentation_next_scene_due(100U,8U,120U)==103U);
+        const jfg::PresentationSpriteClip opening{1,4,92,288,220,488,552};
+        require(opening.at(0.0f)==488 && opening.at(0.5f)==520 && opening.at(1.0f)==552);
+        auto closing=opening;
+        std::swap(closing.previous_bottom,closing.bottom);
+        require(opening.same_list(closing) && closing.at(0.25f)==536);
+        ++closing.left;
+        require(!opening.same_list(closing));
+        require(!jfg::presentation_next_scene_due(100U,8U,120U,{5U,50U}));
         frame->vi_rate=60U;require(jfg::presentation_next_scene_due(100U,6U,120U)==103U);
+        require(!jfg::presentation_next_scene_due(100U,8U,120U,{5U,60U}));
         frame->scene=false;require(!jfg::presentation_next_scene_due(100U,8U,120U));
         jfg::publish_presentation_snapshot(&owner,nullptr);
     }
@@ -463,6 +649,22 @@ int main() {
         invalid2=invalid_cross;
         require(!jfg::allow_shared_matrix_triangle(invalid_cross,invalid2,invalid_cross));
     }
+    {
+        const std::array<std::array<std::uint32_t,2>,3> source{{{12,44},{24,48},{36,52}}};
+        jfg::PresentationMesh foreground_left, foreground_right, other_left, other_right;
+        require(jfg::bind_foreground_triangle({&foreground_left,&foreground_right,&foreground_left},source));
+        require(foreground_left.key.size()==10 && foreground_right.key.size()==10 && foreground_left.key!=foreground_right.key);
+        require(jfg::bind_foreground_triangle({&other_left,&other_right,&other_left},source));
+        require(foreground_left.key==other_left.key && foreground_right.key==other_right.key);
+        other_left.key.clear();other_right.key.clear();
+        require(jfg::bind_foreground_triangle({&other_right,&other_left,&other_left},source));
+        require(foreground_left.key!=other_left.key && foreground_right.key!=other_right.key);
+        auto missing=source;
+        missing[1][1]=0;
+        auto before=foreground_left.key;
+        require(!jfg::bind_foreground_triangle({&foreground_left,&foreground_right,&foreground_left},missing));
+        require(foreground_left.key==before);
+    }
     // Reusing and growing a probe table must not retain old slot indices or
     // turn duplicate shapes into anchors. These keys share low hash bits.
     {
@@ -486,6 +688,31 @@ int main() {
         std::reverse(shapes.begin(),shapes.end());
         for(const auto& transform:reused.record(shapes,114,true).transforms)
             require(transform.matched);
+    }
+    {
+        // A new keyed sprite (Mizar fireball/eye sprite) starts from its actor's
+        // own previous position instead of holding for one source interval.
+        jfg::PresentationMesh sb_scenery;
+        sb_scenery.positions={{{0,0,0}}};sb_scenery.key={7U};
+        sb_scenery.matrix={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        jfg::PresentationMesh sb_born;
+        sb_born.positions={{{0,0,0}},{{1,0,0}}};sb_born.key={0x42494C4CU,5U,6U};
+        sb_born.matrix={1,0,0,0,0,1,0,0,0,0,1,0,0.2f,0,0,1};
+        sb_born.birth_translation=std::array<float,4>{-0.1f,0,0,0};
+        jfg::PresentationHistory sb_births;
+        sb_births.record({sb_scenery},200,true);
+        const auto sb_first=sb_births.record({sb_scenery,sb_born},202,true).transforms[1];
+        require(sb_first.matched && sb_first.previous[12]==0.1f && sb_first.previous[15]==1.0f);
+        // No birth offset: sb_held at the endpoint as before.
+        auto sb_plain=sb_born;sb_plain.birth_translation.reset();
+        jfg::PresentationHistory sb_held;
+        sb_held.record({sb_scenery},200,true);
+        require(!sb_held.record({sb_scenery,sb_plain},202,true).transforms[1].matched);
+        // A birth offset that would sb_jump across the screen is still a sb_cut.
+        auto sb_jump=sb_born;sb_jump.birth_translation=std::array<float,4>{-0.9f,0,0,0};
+        jfg::PresentationHistory sb_cut;
+        sb_cut.record({sb_scenery},200,true);
+        require(!sb_cut.record({sb_scenery,sb_jump},202,true).transforms[1].matched);
     }
   return 0;
 }

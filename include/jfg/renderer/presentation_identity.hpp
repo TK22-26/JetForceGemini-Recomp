@@ -1,6 +1,7 @@
 #pragma once
 #include "jfg/game/record_layouts.hpp"
 #include "jfg/renderer/game_layout.hpp"
+#include "jfg/renderer/presentation_cadence.hpp"
 #include "jfg/renderer/rigid_camera.hpp"
 #include "jfg/renderer/shadow_geometry.hpp"
 #include "jfg/renderer/enhanced_shadow.hpp"
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <set>
 #include <optional>
 #include <span>
 #include <vector>
@@ -52,6 +54,12 @@ struct PresentationSpriteIdentity {
   std::uint32_t anchor = 0, actor = 0, sprite = 0;
   std::uint64_t lifetime = 0;
   std::uint32_t sub_id = 0, control = 0;
+  // Clip-space translation from this frame's anchor to where the actor was
+  // before this update's movement (properties+0x0C, the game's own previous
+  // position), through the current camera. A new sprite's first scene uses it
+  // as its previous pose instead of holding still for one source interval.
+  std::array<float,4> birth_clip{};
+  bool birth_valid = false;
 };
 inline std::array<std::uint64_t,4> presentation_sprite_key(
     const PresentationSpriteIdentity& sprite,std::uint64_t camera) {
@@ -65,6 +73,13 @@ struct PresentationRigidIdentity {
   std::uint64_t lifetime = 0, camera = 0;
   RigidPresentationPose pose;
   std::uint32_t sub_id = 0;
+  // Bound from objPrintCustomObject's own mathMtxCatF/mathMtxF2L world matrix.
+  bool custom = false;
+  // Clip offset to the actor's own previous position (properties+0x0C). A
+  // newly keyed custom or model-less draw (e.g. LightBeam shards) starts from
+  // there instead of holding still for its first interval.
+  std::array<float,4> birth_clip{};
+  bool birth_valid = false;
 };
 // US behavior 68 / beamDraw: two eight-vertex buffers in actor control data.
 // The physical buffer alternates; actor lifetime, control allocation and shape
@@ -109,6 +124,12 @@ struct PresentationTracerIdentity {
   std::uint64_t lifetime=0, camera=0;
   std::uint32_t actor=0, control=0, header=0, vertices=0, matrix=0;
   RigidPresentationPose pose{};
+  // The game's own previous position of this actor (properties+0x0C, the
+  // position before this update's movement) minus its current position. A
+  // new tracer's first scene uses it as a birth endpoint, so the beam enters
+  // from where it was instead of holding still for one source interval.
+  std::array<float,3> previous_offset{};
+  bool previous_offset_valid=false;
 };
 struct PresentationShadowIdentity {
   EnhancedShadowProxy sprite_caster;
@@ -126,7 +147,15 @@ struct PresentationShadowIdentity {
   float opacity=1;
 };
 struct PresentationCameraFade { std::uint32_t actor=0; float opacity=0; };
+struct PresentationAimSight {
+  std::uint32_t matrix=0, vertices=0, triangles=0, player=0, weapon=0, level=0;
+  bool owns_corner(std::uint32_t vertex,std::uint32_t triangle_uv) const {
+    const auto v=vertex-vertices,uv=triangle_uv-triangles;
+    return v<120U && v%10U==0 && uv<64U && uv%4U==0 && uv%16U!=0;
+  }
+};
 struct PresentationSceneIdentity {
+  std::vector<PresentationAimSight> aim_sights;
   std::vector<PresentationCameraFade> camera_fades;
   std::vector<PresentationShadowIdentity> shadows;
   std::vector<PresentationModelIdentity> models;
@@ -139,7 +168,11 @@ struct PresentationSceneIdentity {
   std::vector<PresentationTracerIdentity> tracers;
   std::vector<PresentationShockwaveIdentity> shockwaves;
   std::vector<PresentationGlassIdentity> glass;
+  // Actor root step this update: |previous - current position| from the game's
+  // properties+0x0C previous position (relocation evidence for interpolation).
+  std::map<std::uint32_t,float> actor_steps;
   std::vector<PresentationLimbIdentity> limbs;
+  PresentationFieldTime field_time{};
 };
 // capture() emits nonoverlapping ranges in address order. The address only
 // finds this scene's polygon; its actor/receiver lifetime owns history.
@@ -377,6 +410,25 @@ inline std::array<std::uint64_t, 4> presentation_rigid_key(
     if (geometry) return {};
     geometry = &model;
   }
+  // A custom-printed actor (e.g. Mizar's shock sphere) draws static vertex
+  // batches outside any model. Its exact emitted matrix, live actor and pose
+  // product are already verified, so the actor's own custom matrix keys every
+  // batch drawn under it: one key per actor lifetime and camera, so batches of
+  // the same draw never conflict. The same holds for an actor with no model
+  // instances at all drawing under its own verified camPushModelMtx matrix
+  // (US LightBeam: the purple shards Mizar's eye beam throws along the
+  // floor, 4- and 8-vertex batches). An actor that has model instances still
+  // needs a geometry match, so a stray batch never borrows its model key; so
+  // does an actor with limb or glass identities, whose exact ranges decide.
+  const auto same_owner = [&](const auto& item) {
+    return item.actor == owner->actor && item.lifetime == owner->lifetime;
+  };
+  const bool modelless = std::none_of(scene.models.begin(), scene.models.end(), same_owner) &&
+      std::none_of(scene.limbs.begin(), scene.limbs.end(), same_owner) &&
+      std::none_of(scene.glass.begin(), scene.glass.end(), same_owner);
+  if (!geometry && (owner->custom || modelless))
+    return {owner->lifetime, std::uint64_t(owner->actor) << 32U,
+            (std::uint64_t(owner->sub_id) << 32U) | 0x43555354U, owner->camera};
   if (!geometry) return {};
   return {owner->lifetime, (std::uint64_t(owner->actor) << 32U) | geometry->instance,
           (std::uint64_t(owner->sub_id) << 32U) | geometry->model, owner->camera};
@@ -452,6 +504,19 @@ class PresentationIdentityTracker {
   RendererGameLayout layout_;
 public:
   explicit PresentationIdentityTracker(const RendererGameLayout& layout):layout_(layout) {}
+  // The target overlay calls the normal matrix builder for the four center triangles.
+  // Keep the native matrix bytes so a reused display-list arena cannot own the sight.
+  void aim_sight(std::span<const std::uint8_t> data,std::uint32_t matrix,std::uint32_t vertices,
+                 std::uint32_t triangles,std::uint32_t player,std::uint32_t weapon,std::uint64_t tick) {
+    const PresentationGuestView ram(data);
+    level(ram.u32(layout_.level));
+    if (!ram.valid(matrix,64) || (matrix&7U)) return;
+    const auto address=PresentationGuestView::physical(matrix);
+    auto& entry=aim_sights_[address];
+    entry.owner={address,vertices,triangles,player,weapon,level_};
+    entry.tick=tick;
+    for (unsigned i=0;i<16;++i) entry.words[i]=ram.u32(matrix+i*4U);
+  }
   void retire(std::uint32_t actor) {
     actors_.erase(actor);
     for(auto it=shadows_.begin();it!=shadows_.end();)
@@ -476,6 +541,7 @@ public:
   void particle_retire(std::uint32_t particle) {
     particle = PresentationGuestView::physical(particle);
     particles_.erase(particle);
+    particle_emitters_.erase(particle);
     for (auto it = particle_sprites_.begin(); it != particle_sprites_.end();)
       if (it->second.particle == particle)
         it = particle_sprites_.erase(it);
@@ -485,9 +551,12 @@ public:
   void particles_clear() {
     particles_.clear();
     particle_sprites_.clear();
+    particle_emitters_.clear();
   }
+  // emitter: partAllocate's sixth argument, the actor that spawned the
+  // particle (US Mizar fight: MineFragment rocks, MizarBoss, MizarEyeBeam).
   void particle_allocate(std::span<const std::uint8_t> data,
-                         std::uint32_t particle) {
+                         std::uint32_t particle, std::uint32_t emitter = 0) {
     const PresentationGuestView ram(data);
     level(ram.u32(layout_.level));
     particle_retire(particle);
@@ -495,7 +564,10 @@ public:
       return;
     if (particles_.size() >= 4096U)
       particles_clear();
-    particles_[PresentationGuestView::physical(particle)] = ++serial_;
+    const auto physical = PresentationGuestView::physical(particle);
+    particles_[physical] = ++serial_;
+    if (emitter && !(emitter & 3U) && ram.valid(emitter, 0xA1U))
+      particle_emitters_[physical] = {emitter, serial_};
   }
   // Only the verified partDraw billboard caller uses this layout. Particle
   // asset ownership is independent of nearby pickup actors and their assets.
@@ -552,19 +624,48 @@ public:
     if(sprites_.size()>=4096U)sprites_.clear();
     sprites_[physical]={actor,asset,header,ram.u32(actor+layout_.actor_models),tick,index+1U,control};
   }
+  // Qualified custom Mizar draws use camDoSpriteDirect: its asset is a3,
+  // and its actor remains in the caller's saved register. Bind the completed
+  // ten-byte anchor, with distinct effect slots and exact scratch validation.
+  void direct_sprite(std::span<const std::uint8_t> data,std::uint32_t anchor,
+      std::uint32_t actor,std::uint32_t asset,std::uint32_t asset_index,
+      std::uint32_t sub_id,std::uint64_t tick) {
+    const PresentationGuestView ram(data);level(ram.u32(layout_.level));
+    const auto physical=PresentationGuestView::physical(anchor);
+    sprites_.erase(physical);
+    if(!ram.valid(anchor,10U) || !ram.valid(actor,0xA1U) ||
+       asset_index>1U || sub_id<0x100U || sub_id>0x102U)return;
+    const auto header=ram.u32(actor+layout_.actor_header);
+    if(!ram.valid(header,0xB0U))return;
+    const auto assets=ram.u32(header+layout_.objectHeader_assets);
+    if(!ram.valid(assets,(asset_index+1U)*4U) || !ram.valid(asset,8U) ||
+       ram.u32(assets+asset_index*4U)!=asset)return;
+    if(sprites_.size()>=4096U)sprites_.clear();
+    Sprite record{actor,asset,header,ram.u32(actor+layout_.actor_models),tick,
+        sub_id,ram.u32(actor+layout_.actor_control)};
+    record.direct=true;
+    for(unsigned i=0;i<10U;++i)record.anchor[i]=ram.u8(anchor+i);
+    sprites_[physical]=record;
+  }
   // US camPushModelMtx (0x80041CA0), and module 122 ShirukenPushMtx
   // (0x07A00F38), consume ObjectTransform* in a2 and
   // write a combined model/camera matrix at the entry value of *a1. Observe
   // after it returns. capture() accepts only an exact live actor and unchanged
   // emitted matrix bytes, so unrelated transforms/buffer reuse cannot bind.
+  // world_source: a custom draw's own float world matrix (objPrintCustomObject
+  // -> mathMtxCatF(world, camera) -> mathMtxF2L, e.g. Mizar's shock sphere),
+  // instead of camPushModelMtx's layout_.world_matrix scratch. The same
+  // emitted-byte, live-actor and decoder product checks bind it.
   void rigid(std::span<const std::uint8_t> data, std::uint32_t matrix,
-             std::uint32_t actor, std::uint64_t tick, std::uint32_t sub_id = 0) {
+             std::uint32_t actor, std::uint64_t tick, std::uint32_t sub_id = 0,
+             std::uint32_t world_source = 0) {
     const PresentationGuestView ram(data);
     level(ram.u32(layout_.level));
     const auto physical = PresentationGuestView::physical(matrix);
     rigids_.erase(physical);
     const auto number = ram.u32(layout_.camera_number), mode = ram.u32(layout_.camera_mode);
-    if (!ram.valid(matrix, 64U) || (matrix & 3U) ||
+    const auto world = world_source ? world_source : layout_.world_matrix;
+    if (!ram.valid(matrix, 64U) || (matrix & 3U) || !ram.valid(world, 64U) || (world & 3U) ||
         !ram.valid(actor, 0xA1U) || number > 3U) return;
     if (rigids_.size() >= 4096U) rigids_.clear();
     Rigid binding{actor, ram.u32(actor + layout_.actor_header), ram.u32(actor + layout_.actor_models),
@@ -575,14 +676,55 @@ public:
     // Capture before another object reuses these scratch globals. The matrix
     // byte/lifetime checks below and decoder product check bind the operands.
     for (unsigned i=0;i<16;++i) {
-      binding.pose.world[i]=std::bit_cast<float>(ram.u32(layout_.world_matrix+i*4U));
+      binding.pose.world[i]=std::bit_cast<float>(ram.u32(world+i*4U));
       binding.pose.view[i]=std::bit_cast<float>(ram.u32(layout_.view_matrix+i*4U));
       binding.pose.projection[i]=std::bit_cast<float>(ram.u32(layout_.projection_matrix+i*4U));
     }
     binding.sub_id = sub_id;
+    binding.custom = world_source != 0U;
     rigids_[physical] = binding;
   }
-  // Observe only the verified objPrintCustomObject projectile callers,
+  // (previous - current) actor position, through view*projection, as a
+  // clip-space row offset. properties+0x0C..0x14 is the position before this
+  // update's movement (spawn point on the first update). Bounded; finite only.
+  bool actor_birth_clip(const PresentationGuestView& ram, std::uint32_t actor,
+                        std::array<float,4>& clip) const {
+    clip={};
+    const auto properties=ram.u32(actor+layout_.actor_properties);
+    if(!ram.valid(actor,0xA1U) || (properties&3U) || !ram.valid(properties,0x18U))return false;
+    std::array<double,3> offset{};double distance2=0;
+    for(unsigned c=0;c<3;++c) {
+      const float current=std::bit_cast<float>(ram.u32(actor+(c==0?layout_.actor_x:c==1?layout_.actor_y:layout_.actor_z)));
+      const float previous=std::bit_cast<float>(ram.u32(properties+0x0CU+c*4U));
+      if(!std::isfinite(current) || !std::isfinite(previous))return false;
+      offset[c]=double(previous)-current;distance2+=offset[c]*offset[c];
+    }
+    if(distance2>256.0*256.0)return false;
+    return world_offset_clip(ram,offset,clip);
+  }
+  // A world-space offset through the current view*projection, as a clip row.
+  bool world_offset_clip(const PresentationGuestView& ram, const std::array<double,3>& offset,
+                         std::array<float,4>& clip) const {
+    clip={};
+    std::array<double,16> view{},projection{};
+    for(unsigned i=0;i<16;++i) {
+      view[i]=std::bit_cast<float>(ram.u32(layout_.view_matrix+i*4U));
+      projection[i]=std::bit_cast<float>(ram.u32(layout_.projection_matrix+i*4U));
+      if(!std::isfinite(view[i]) || !std::isfinite(projection[i]))return false;
+    }
+    for(unsigned col=0;col<4;++col) {
+      double value=0;
+      for(unsigned row=0;row<3;++row) {
+        double vp=0;
+        for(unsigned k=0;k<4;++k)vp+=view[row*4+k]*projection[k*4+col];
+        value+=offset[row]*vp;
+      }
+      clip[col]=static_cast<float>(value);
+      if(!std::isfinite(clip[col]))return false;
+    }
+    return true;
+  }
+  // Observe verified objPrintCustomObject and custom Mizar eye-beam callers,
   // after exactly four native vertices and their projection DMA are emitted.
   void tracer(std::span<const std::uint8_t> data, std::uint32_t actor,
               std::uint32_t vertices, std::uint32_t matrix, std::uint64_t tick) {
@@ -604,6 +746,22 @@ public:
     record.identity.header=ram.u32(actor+layout_.actor_header);
     record.identity.vertices=vertices;record.identity.matrix=matrix;
     record.identity.camera=(std::uint64_t(mode)<<32U)|(number+1U);
+    // properties+0x0C..0x14 holds the actor's position before this update's
+    // movement (US Mizar fireballs, rocks and eye beams: equal to the prior
+    // update's position in every consecutive pair; on the first update, the
+    // spawn point). Bound the step; anything else gives no birth endpoint.
+    if(const auto properties=ram.u32(actor+layout_.actor_properties);
+       !(properties&3U) && ram.valid(properties,0x18U)) {
+      double distance2=0;bool finite=true;
+      for(unsigned c=0;c<3;++c) {
+        const float current=std::bit_cast<float>(ram.u32(actor+(c==0?layout_.actor_x:c==1?layout_.actor_y:layout_.actor_z)));
+        const float previous=std::bit_cast<float>(ram.u32(properties+0x0CU+c*4U));
+        const float delta=previous-current;
+        finite=finite && std::isfinite(current) && std::isfinite(previous) && std::isfinite(delta);
+        record.identity.previous_offset[c]=delta;distance2+=double(delta)*delta;
+      }
+      record.identity.previous_offset_valid=finite && distance2<=256.0*256.0;
+    }
     // Native corners are decoded back into world space before presentation.
     // The remaining camera pose has an identity world transform.
     record.identity.pose.world={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
@@ -687,8 +845,18 @@ public:
         // Enhanced defines a spherical shadow proxy at the native sprite origin,
         // with that authored footprint radius. Header+0x6C/+0x6E are receiver
         // search limits, NOT caster dimensions; they must not shape this proxy.
-        if(ram.valid(record.header,0x70U) && ram.u8(record.header+layout_.header_renderKind)==1U &&
-           (ram.u8(control+layout_.shadowControl_flags)&4U)) {
+        // Custom-drawn effect actors whose header declares no model instances
+        // (US Mizar eye-beam craters, behavior 113) cast an original shadow but
+        // have no mesh either; the same authored-footprint proxy is their only
+        // caster, so Enhanced shades them instead of omitting it (GH-064).
+        // Their actor+models word aliases the control block, so the header's
+        // model count, not that pointer, decides.
+        const bool sprite_render=ram.valid(record.header,0x70U) &&
+            ram.u8(record.header+layout_.header_renderKind)==1U &&
+            (ram.u8(control+layout_.shadowControl_flags)&4U);
+        const bool modelless=ram.valid(record.header,0x20U) &&
+            ram.u8(record.header+layout_.header_modelCount)==0U;
+        if(sprite_render || modelless) {
           auto& proxy=id.sprite_caster;proxy.actor=actor;proxy.projection=id.projection;
           for(unsigned c=0;c<3U;++c)proxy.current[c]=std::bit_cast<float>(ram.u32(actor+layout_.actor_x+c*4U));
           proxy.current[3]=std::bit_cast<float>(ram.u32(control+layout_.shadowControl_scale))*10.0f;
@@ -809,6 +977,24 @@ public:
     const PresentationGuestView ram(data);
     level(ram.u32(layout_.level));
     PresentationSceneIdentity result;
+    for (auto it=aim_sights_.begin();it!=aim_sights_.end();) {
+      const auto& entry=it->second;
+      if (entry.tick>tick || tick-entry.tick>6U) {it=aim_sights_.erase(it);continue;}
+      bool unchanged=true;
+      for (unsigned i=0;i<16 && unchanged;++i)
+        unchanged=ram.u32(it->first+i*4U)==entry.words[i];
+      if (unchanged) {
+        auto owner=entry.owner;
+        owner.vertices=resolve_graphics_address(owner.vertices);
+        owner.triangles=resolve_graphics_address(owner.triangles);
+        if (ram.valid(owner.vertices,120) && ram.valid(owner.triangles,64)) {
+          owner.vertices=PresentationGuestView::physical(owner.vertices);
+          owner.triangles=PresentationGuestView::physical(owner.triangles);
+          result.aim_sights.push_back(owner);
+        }
+      }
+      ++it;
+    }
     for (auto it = cameras_.begin(); it != cameras_.end();) {
       if (tick < it->second.tick || tick - it->second.tick > 6U)
         it = cameras_.erase(it);
@@ -854,6 +1040,17 @@ public:
                               ? old->second.serial
                               : ++serial_;
       live[actor] = {serial, header, models};
+      if (const auto properties = ram.u32(actor + layout_.actor_properties);
+          !(properties & 3U) && ram.valid(properties, 0x18U)) {
+        double distance2 = 0; bool finite = true;
+        for (unsigned c = 0; c < 3; ++c) {
+          const float current = std::bit_cast<float>(ram.u32(actor + (c == 0 ? layout_.actor_x : c == 1 ? layout_.actor_y : layout_.actor_z)));
+          const float previous = std::bit_cast<float>(ram.u32(properties + 0x0CU + c * 4U));
+          finite = finite && std::isfinite(current) && std::isfinite(previous);
+          distance2 += (double(previous) - current) * (double(previous) - current);
+        }
+        if (finite && std::isfinite(distance2)) result.actor_steps[actor] = static_cast<float>(std::sqrt(distance2));
+      }
       // Qualified objPrintCustomObject case 68 calls beamDraw. Its control
       // allocation contains 2 * 80 vertex bytes followed by state at +0xCC.
       // A malformed/disabled beam gets no procedural interpolation identity.
@@ -1062,7 +1259,9 @@ public:
           actor == actors_.end() || actor->second.header != rigid.header ||
           actor->second.models != rigid.models) it = rigids_.erase(it);
       else {
-        result.rigids.push_back({it->first, rigid.actor, actor->second.serial, rigid.camera, rigid.pose, rigid.sub_id});
+        PresentationRigidIdentity id{it->first, rigid.actor, actor->second.serial, rigid.camera, rigid.pose, rigid.sub_id, rigid.custom};
+        id.birth_valid = actor_birth_clip(ram, rigid.actor, id.birth_clip);
+        result.rigids.push_back(id);
         ++it;
       }
     }
@@ -1072,15 +1271,21 @@ public:
       if (tick < sprite.tick || tick - sprite.tick > 6U ||
           actor == actors_.end() || actor->second.header != sprite.header ||
           actor->second.models != sprite.models ||
-          (sprite.control && (ram.u32(sprite.actor+layout_.actor_control)!=sprite.control ||
+          (sprite.direct && (ram.u32(sprite.actor+layout_.actor_control)!=sprite.control ||
+            !ram.valid(it->first,10U) || [&] {for(unsigned i=0;i<10U;++i)if(ram.u8(it->first+i)!=sprite.anchor[i])return true;return false;}())) ||
+          (!sprite.direct && sprite.control && (ram.u32(sprite.actor+layout_.actor_control)!=sprite.control ||
            ram.u16(sprite.actor+layout_.actor_type)!=136U || !ram.u8(sprite.control+layout_.regionControl_active))))
         it = sprites_.erase(it);
       else {
         result.sprites.push_back(
             {it->first, sprite.actor, sprite.asset, actor->second.serial, sprite.sub_id, sprite.control});
+        auto& born=result.sprites.back();
+        born.birth_valid=actor_birth_clip(ram,sprite.actor,born.birth_clip);
         ++it;
       }
     }
+    std::vector<std::pair<std::size_t, std::uint32_t>> particle_children;
+    std::set<std::uint64_t> anchored_particles;
     for (auto it = particle_sprites_.begin(); it != particle_sprites_.end();) {
       const auto &sprite = it->second;
       const auto particle_live = particles_.find(sprite.particle);
@@ -1092,9 +1297,52 @@ public:
       else {
         result.sprites.push_back({it->first, sprite.particle | 0x80000000U,
                                   sprite.asset, sprite.serial});
+        // A new particle (rock tail puff, explosion, breath cloud) travels with
+        // the actor that emitted it for its first scene: the emitter's own
+        // previous position gives its birth pose instead of a one-update hold.
+        if (const auto emitter = particle_emitters_.find(sprite.particle);
+            emitter != particle_emitters_.end() && emitter->second.serial == sprite.serial) {
+          if (actors_.contains(emitter->second.actor)) {
+            auto& born=result.sprites.back();
+            born.birth_valid=actor_birth_clip(ram,emitter->second.actor,born.birth_clip);
+          } else particle_children.push_back({result.sprites.size()-1U,
+                                              PresentationGuestView::physical(emitter->second.actor)});
+        }
+        // F3DDKR anchors are ten bytes: signed 16-bit world x/y/z first.
+        if (ram.valid(it->first, 6U) && !anchored_particles.contains(sprite.serial)) {
+          anchored_particles.insert(sprite.serial);
+          auto& track = particle_tracks_[sprite.serial];
+          const std::array<float,3> position{
+              float(static_cast<std::int16_t>(ram.u16(it->first))),
+              float(static_cast<std::int16_t>(ram.u16(it->first + 2U))),
+              float(static_cast<std::int16_t>(ram.u16(it->first + 4U)))};
+          if (track.tick != tick) {
+            track.previous = track.current; track.previous_tick = track.tick;
+            track.current = position; track.tick = tick;
+          }
+        }
         ++it;
       }
     }
+    // A particle spawned by another particle (spark from spark, cloud from
+    // cloud) starts from where its emitting particle was one update earlier.
+    for (const auto& [index, emitter] : particle_children) {
+      const auto emitting = particles_.find(emitter);
+      if (emitting == particles_.end()) continue;
+      const auto track = particle_tracks_.find(emitting->second);
+      if (track == particle_tracks_.end() || track->second.tick != tick || !track->second.previous_tick ||
+          tick - track->second.previous_tick > 6U) continue;
+      std::array<double,3> offset{}; double distance2 = 0;
+      for (unsigned c = 0; c < 3; ++c) {
+        offset[c] = double(track->second.previous[c]) - track->second.current[c];
+        distance2 += offset[c] * offset[c];
+      }
+      if (distance2 > 256.0 * 256.0) continue;
+      auto& born = result.sprites[index];
+      born.birth_valid = world_offset_clip(ram, offset, born.birth_clip);
+    }
+    for (auto it = particle_tracks_.begin(); it != particle_tracks_.end();)
+      if (tick > it->second.tick + 12U) it = particle_tracks_.erase(it); else ++it;
     return result;
   }
 
@@ -1113,6 +1361,8 @@ private:
     std::uint32_t actor, asset, header, models;
     std::uint64_t tick;
     std::uint32_t sub_id=0, control=0;
+    bool direct=false;
+    std::array<std::uint8_t,10> anchor{};
   };
   struct Rigid {
     std::uint32_t actor, header, models;
@@ -1120,6 +1370,7 @@ private:
     std::array<std::uint32_t, 16> words;
     RigidPresentationPose pose{};
     std::uint32_t sub_id = 0;
+    bool custom = false;
   };
   struct Shadow {
     PresentationShadowIdentity identity;
@@ -1152,11 +1403,19 @@ private:
     std::uint64_t serial, tick;
   };
   std::map<std::uint32_t, std::uint64_t> particles_;
+  // partAllocate's emitting actor (its sixth argument) per live particle slot.
+  struct ParticleEmitter { std::uint32_t actor = 0; std::uint64_t serial = 0; };
+  std::map<std::uint32_t, ParticleEmitter> particle_emitters_;
+  // Per particle lifetime: its anchor's world position in the last two scenes.
+  struct ParticleTrack { std::uint64_t tick = 0, previous_tick = 0; std::array<float,3> current{}, previous{}; };
+  std::map<std::uint64_t, ParticleTrack> particle_tracks_;
   std::map<std::uint32_t, ParticleSprite> particle_sprites_;
   std::map<std::uint32_t, Sprite> sprites_;
   std::map<std::uint32_t, Lifetime> actors_;
   std::uint32_t sky_actor_=0;
   Lifetime sky_lifetime_{};
+  struct AimMatrix {PresentationAimSight owner; std::uint64_t tick=0; std::array<std::uint32_t,16> words{};};
+  std::map<std::uint32_t,AimMatrix> aim_sights_;
   std::map<std::uint32_t, Camera> cameras_;
   std::uint64_t serial_ = 0;
   std::uint32_t level_ = UINT32_MAX;
@@ -1165,6 +1424,7 @@ private:
     if (current != level_) {
       actors_.clear();
       sky_actor_=0;sky_lifetime_={};
+      aim_sights_.clear();
       rigids_.clear();
       reflections_.clear();
       shadows_.clear();shadow_clips_.clear();shadow_lifetimes_.clear();

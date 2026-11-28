@@ -21,6 +21,7 @@ struct Rt64F3ddkrStats {
     std::size_t vertices_finite = 0U;
     std::size_t vertices_in_clip = 0U;
     std::size_t triangle_batches = 0U;
+    std::size_t triangles_submitted = 0U;
     std::size_t triangles_drawn = 0U;
     std::size_t dma_display_lists = 0U;
     std::uint32_t color_image_address = 0U;
@@ -59,6 +60,7 @@ class Rt64F3ddkr final {
 public:
     explicit Rt64F3ddkr(RT64::Application& application, bool interpolate = false, std::optional<RendererGameLayout> game_layout = {});
     ~Rt64F3ddkr();
+    void reset_interpolation(bool interpolate);
     Rt64F3ddkr(const Rt64F3ddkr&) = delete;
     Rt64F3ddkr& operator=(const Rt64F3ddkr&) = delete;
 

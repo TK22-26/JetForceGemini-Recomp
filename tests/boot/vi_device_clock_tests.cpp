@@ -6,10 +6,22 @@ static void check(bool ok,const char* text) { if(!ok){std::cerr<<text<<'\n';std:
 static ViDeviceClock configured(DeviceClocks clocks, unsigned vertical,unsigned hsync,unsigned leap) {
   ViDeviceClock vi;check(vi.initialize(clocks,0,false),"initialize clocks");
   check(!vi.deadline(),"inactive VI has no invented retraces");
-  check(vi.write(0x0c,2,0)&&vi.write(0x20,leap,0)&&vi.write(0x1c,hsync,0)&&vi.write(0x18,vertical,0),"program VI");
+  check(vi.write(0,2,0)&&vi.write(0x0c,2,0)&&vi.write(0x20,leap,0)&&vi.write(0x1c,hsync,0)&&vi.write(0x18,vertical,0),"program VI");
   return vi;
 }
 int main() {
+  {
+    auto field = configured(kNtscDeviceClocks, 524U, 3093U, 0x0c150c15U);
+    check(!field.first_visible_line_in_field(), "blank display has no active line");
+    check(field.write(0x24, 0x006c02ecU, 0) && field.write(0x28, 0x00330300U, 0),
+          "program visible display region");
+    const auto irq = field.deadline();
+    const auto start = field.first_visible_line_in_field();
+    check(start && irq && *start > *irq && field.deadline() == irq, "observer leaves interrupt intact");
+    check(field.scanout_at(*start-1)->visible_line_starts == 0 &&
+          field.scanout_at(*start)->visible_line_starts == 1, "first fetch uses the original scanline phase");
+    check(field.advance(*start) && !field.first_visible_line_in_field(), "active display never forecasts the next field");
+  }
   check(clock_milliseconds(kNtscDeviceClocks.count_hz,kNtscDeviceClocks.count_hz)==1000U,
         "NTSC Count owns one-second duration");
   check(clock_milliseconds(kPalDeviceClocks.count_hz,kPalDeviceClocks.count_hz)==1000U,
@@ -33,6 +45,35 @@ int main() {
   for(unsigned i=0;i<100;++i) {last=*ntsc.deadline();check(ntsc.advance(last),"advance NTSC");check(ntsc.write(0x10,0,last),"ack NTSC");}
   // 263 lines/field; line 1 replaces 3094 clocks with the 3093-clock leap.
   check(last==(3094ULL+100ULL*813721ULL)*46875000ULL/48681812ULL,"fraction carries across one hundred fields");
+  // The physical NTSC-U control starts at halfline 12, then watches 41.67 ms.
+  auto video=configured(kNtscDeviceClocks,525,3093,0x0c150c15);
+  const auto start=(5ULL*3094+3093)*46875000/48681812;
+  check(video.current(start)==12U && video.write(0x10,0,start),"acknowledge the preceding VI interrupt");
+  auto forecast_vi = video;
+  check(forecast_vi.write(8, 320, start) && forecast_vi.write(0x24, 0x006c02ec, start) &&
+        forecast_vi.write(0x28, 0x00330195, start) && forecast_vi.write(0x30, 0x200, start) &&
+        forecast_vi.write(0x34, 0x555, start), "program the observed scanout window");
+  auto sampled = forecast_vi.scanout_at(start + 98304);
+  auto earlier = forecast_vi.scanout_at(start + 73728);
+  check(earlier && sampled && sampled->source_read_beats > earlier->source_read_beats &&
+        forecast_vi.source_beats_between(start + 73728, start + 98304) ==
+            sampled->source_read_beats - earlier->source_read_beats &&
+        forecast_vi.source_beats_between(start, start + 24576) == 0 &&
+        !forecast_vi.source_beats_between(start + 98304, start) && forecast_vi.current(start) == 12U,
+        "forecast the selected interval without advancing the live VI");
+  auto blank=video;
+  const auto end=start+1953125;
+  check(blank.write(0,0,start) && !blank.deadline(),"cleared VI_CONTROL suspends coincidence");
+  const unsigned times[]={46875,515625,984375,1453125},lines[]={42,358,146,460};
+  for(unsigned i=0;i<4;++i)
+    check(blank.current(start+times[i])==0U && video.current(start+times[i])==lines[i],
+          "match the enabled and blank console scanline samples");
+  check(blank.advance(end) && !blank.interrupt() && blank.events()==1 &&
+        video.advance(end) && video.events()==3,"only enabled output crosses two more coincidences");
+  check(blank.write(0,0x13016,end) && blank.deadline().has_value(),"re-enable the video clock");
+  const auto restart=*blank.deadline();
+  check(restart>=end+2979 && restart<=end+2980 && blank.current(restart)==2U &&
+        blank.interrupt(),"restart at line two after one NTSC scanline");
   auto pal=configured(kPalDeviceClocks,625,(21U<<16U)|3177U,0x0c6f0c6e);
   last=*pal.deadline();check(pal.advance(last),"first PAL coincidence");
   for(unsigned i=0;i<5;++i){last=*pal.deadline();check(pal.advance(last),"PAL leap cycle");}
@@ -47,5 +88,44 @@ int main() {
   at=*interlaced.deadline();check(interlaced.advance(at)&&interlaced.current(at)==1U,"second interlaced coincidence uses field parity");
   check(interlaced.write(0x18,625,at)&&interlaced.write(0x1c,(21U<<16U)|3177U,at),"mode change retains device owner");
   check(interlaced.deadline().has_value(),"mode change reschedules a future coincidence");
+  // Equal device clocks give ten Count ticks per line in this fixture.
+  auto scan=configured({1000,1000},9,9,0x000a000a);
+  check(scan.write(0x00,0x13016,0)&&scan.write(0x04,0x123456,0)&&scan.write(0x08,320,0)&&
+        scan.write(0x24,(10U<<16)|100U,0)&&scan.write(0x28,(2U<<16)|8U,0)&&
+        scan.write(0x30,512,0)&&scan.write(0x34,1365,0),"configure video window");
+  const auto observed=scan.scanout_at(40);
+  check(observed && observed->visible_line_starts==3 && observed->origin==0x123456 &&
+        observed->source_read_beats==132 && observed->width==320 && observed->x_scale==512 && observed->y_scale==1365,
+        "visible half-lines 2, 4 and 6 and original framebuffer registers");
+  check(scan.events()==0 && scan.deadline()==10,"sampling preserves IRQ timing");
+  check(scan.write(0,0,20) && scan.scanout_at(90)->visible_line_starts==2 &&
+        scan.scanout_at(90)->source_read_beats==84,
+        "blanking after two visible starts suppresses further reads of the visible window");
+  check(scan.current(90)==0U,"cleared VI_CONTROL reads zero at a later beam position");
+  check(scan.write(0,3,90) && scan.write(0x24,0,90) && scan.scanout_at(140)->visible_line_starts==2,
+        "closed horizontal window suppresses visible starts");
+  auto repeated_line = forecast_vi;
+  check(repeated_line.write(0x08, 0, start) &&
+        repeated_line.source_beats_between(start, start + 98304) ==
+            forecast_vi.source_beats_between(start, start + 98304),
+        "zero source stride still fetches pixels on the visible scanlines");
+  check(repeated_line.write(0x30, 0, start) &&
+        repeated_line.source_beats_between(start, start + 98304) == 0,
+        "zero horizontal scale removes the measured pixel transfers");
+  jfg::boot::ViScanoutCursor cursor;
+  const auto compare_window = [&](const auto& device, std::uint64_t first, std::uint64_t last) {
+    const auto window = cursor.observe(device, first, last);
+    const auto now = device.scanout_at(first);
+    const auto future = device.source_beats_between(first, last);
+    check(window && now && future && window->current.source_read_beats == now->source_read_beats &&
+          window->current.visible_line_starts == now->visible_line_starts && window->next_beats == *future,
+          "cached and independent scanout observations agree");
+  };
+  compare_window(scan,90,120);
+  check(scan.write(0x24,(10U<<16)|100U,100),"reopen VI window");
+  for (unsigned tick=100;tick<900;tick+=7) compare_window(scan,tick,tick+19);
+  compare_window(scan,105,188);
+  compare_window(interlaced,at,at+30000);
+  check(!cursor.observe(scan,99,110) && !cursor.observe(scan,150,149),"reject elapsed or inverted windows");
   std::cout<<"shared VI clocks passed\n";
 }

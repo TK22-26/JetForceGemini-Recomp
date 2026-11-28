@@ -1,8 +1,35 @@
 # GH-058: [Playtest] Game starts but only shows black screen
 
-Status: Cause unverified; requested/selected game API and bounded presentation diagnostics implemented and locally tested, with persisted Auto/D3D12/Vulkan selection and a validated standalone comparison. Affected Windows 10 retest pending.
+Status: cause unverified; renderer diagnostics and Auto/D3D12/Vulkan selection released in v1.5.0. Owner-approved troubleshooting reply posted November 9; GitHub issue remains open awaiting affected-user results. No completed fix claimed.
 
 Source: [[Playtest] Game starts but only shows black screen](https://github.com/TK22-26/JetForceGemini-Recomp/issues/58). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
+
+## Current status and reporter troubleshooting
+
+The diagnostic and Graphics API selector work is released in
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0).
+It does not establish the reported Windows 10 black-screen cause. On November 9
+the owner approved the detailed
+[troubleshooting reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/58#issuecomment-6735317627)
+and explicitly directed that #58 remain open. Posting and open state were verified.
+
+The reply asks for four checks: hosted windowed Direct3D 12 (including a resize
+and minimize/restore observation), a direct USA game-executable launch, hosted
+windowed Vulkan, and hosted borderless Direct3D 12. The reporter may stop once a
+test displays a picture and should identify which one, with a Support ZIP from a
+failed hosted session.
+
+At the owner's request, the direct test is a single `jfg-native-boot.exe --rom
+<USA-ROM-path> --play` command from `runtimes/jfg-us-r0`, with the launcher closed.
+No separate tester or PowerShell helper script is supplied. The command does not
+reuse launcher profile settings; it is a broad isolation check, not the controlled
+same-settings comparison described in the earlier private qualification below.
+A successful direct launch is a lead, not proof that a launcher overlay caused
+the failure. The reply requests no driver-version information.
+
+No new game test, build or affected-user result is claimed by this update. Earlier
+candidate, unreleased and pending-publication statements below are historical;
+their validation scope and failure evidence remain unchanged.
 
 ## Reported symptoms and reproduction
 

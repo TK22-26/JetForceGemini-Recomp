@@ -68,12 +68,13 @@ inline PresentationInterval workload_presentation_interval(
     if (!snapshot) return {1U, hint};
     return snapshot->scene && !snapshot->defer_to_blur ? snapshot->source_interval : PresentationInterval{};
 }
-// A previous long interval is only an estimate of this sequence's duration.
-// When the next authored scene arrives sooner, end at its actual VI boundary.
-// Ignore offscreen passes and never release the first output or the uncapped
-// ring this way. All game workloads still execute in their original order.
+// Finish every pose between measured source frames. For an estimated interval,
+// a newer original scene may establish the boundary while output is in flight.
 inline std::uint64_t presentation_next_scene_due(std::uint64_t tick,
-        unsigned outputs, unsigned target) {
+        unsigned outputs, unsigned target, PresentationInterval authored = {}) {
+    // Every output of a measured interval belongs between two known poses.
+    // The next workload can be produced early without shortening this interval.
+    if (authored) return 0U;
     if (!tick || !outputs || !target || target == kUnlimitedPresentation) return 0U;
     auto& storage = presentation_snapshots();
     const std::scoped_lock lock(storage.mutex);

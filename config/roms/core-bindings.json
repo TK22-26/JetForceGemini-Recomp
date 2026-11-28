@@ -3027,6 +3027,26 @@
           "body_size": 1100,
           "entry_offset": 0
         },
+        "game.camDoSpriteDirect": {
+          "section_kind": "main",
+          "body_sha256": "75aaf5b9590677899504bf572e2167a0f77d3d0c761ac8a365740311e730cb35",
+          "body_size": 636,
+          "entry_offset": 0
+        },
+        "owner.render.mizar.eye": {
+          "section_kind": "overlay",
+          "body_sha256": "7f585ba84c724a3454ff5a63b779e0d78cec337de598a49ac859a8efd172d0d5",
+          "body_size": 644,
+          "entry_offset": 0,
+          "overlay_slot": 68
+        },
+        "owner.render.mizar.ball": {
+          "section_kind": "overlay",
+          "body_sha256": "1947f738424b9b1fadcda157ad978398aeeff2b164c3b8ddcd9d4dd83f8e4fb4",
+          "body_size": 356,
+          "entry_offset": 0,
+          "overlay_slot": 68
+        },
         "owner.weaponShortcut.vela": {
           "section_kind": "overlay",
           "overlay_slot": 15,
@@ -3059,6 +3079,12 @@
           "overlay_slot": 14,
           "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
           "body_size": 564,
+          "entry_offset": 0
+        },
+        "game.lightPrepare": {
+          "section_kind": "main",
+          "body_sha256": "9c3bda6a8b445eb37955da8d40238aa180be603b447d95bc20b61bedd27c4b59",
+          "body_size": 736,
           "entry_offset": 0
         },
         "sdk.bzero": {
@@ -6489,6 +6515,22 @@
           "source": "owner.renderer.keyboard",
           "instruction_offset": 9996
         },
+        "render.mizar.eye.tracer_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 140
+        },
+        "render.mizar.eye.glow_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 368
+        },
+        "render.mizar.eye.flare_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 616
+        },
+        "render.mizar.ball.sprite_return": {
+          "source": "owner.render.mizar.ball",
+          "instruction_offset": 332
+        },
         "weaponShortcut.vela.return": {
           "source": "owner.weaponShortcut.vela",
           "instruction_offset": 3808
@@ -9539,6 +9581,26 @@
           "body_size": 1100,
           "entry_offset": 0
         },
+        "game.camDoSpriteDirect": {
+          "section_kind": "main",
+          "body_sha256": "0d3d1a7f910cd0051ab9ee94e69a443dd08ec14fe3fd38296372391fc77b1941",
+          "body_size": 632,
+          "entry_offset": 0
+        },
+        "owner.render.mizar.eye": {
+          "section_kind": "overlay",
+          "body_sha256": "7f585ba84c724a3454ff5a63b779e0d78cec337de598a49ac859a8efd172d0d5",
+          "body_size": 644,
+          "entry_offset": 0,
+          "overlay_slot": 68
+        },
+        "owner.render.mizar.ball": {
+          "section_kind": "overlay",
+          "body_sha256": "3b78ba71584784fa4e00861fec74517134af0c306935a03271883739c555eec9",
+          "body_size": 356,
+          "entry_offset": 0,
+          "overlay_slot": 68
+        },
         "owner.weaponShortcut.vela": {
           "section_kind": "overlay",
           "overlay_slot": 15,
@@ -9571,6 +9633,12 @@
           "overlay_slot": 14,
           "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
           "body_size": 564,
+          "entry_offset": 0
+        },
+        "game.lightPrepare": {
+          "section_kind": "main",
+          "body_sha256": "d668e9185cd683313efd96ea17fbe241ba6ff1051d651a5d5ab8e9c2614f9e55",
+          "body_size": 736,
           "entry_offset": 0
         },
         "sdk.bzero": {
@@ -13001,6 +13069,22 @@
           "source": "owner.renderer.keyboard",
           "instruction_offset": 9996
         },
+        "render.mizar.eye.tracer_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 140
+        },
+        "render.mizar.eye.glow_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 368
+        },
+        "render.mizar.eye.flare_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 616
+        },
+        "render.mizar.ball.sprite_return": {
+          "source": "owner.render.mizar.ball",
+          "instruction_offset": 332
+        },
         "weaponShortcut.vela.return": {
           "source": "owner.weaponShortcut.vela",
           "instruction_offset": 3872
@@ -16051,6 +16135,26 @@
           "body_size": 1100,
           "entry_offset": 0
         },
+        "game.camDoSpriteDirect": {
+          "section_kind": "main",
+          "body_sha256": "fc8a8b3141a7f49168cedb6962368c46b0fa307a61a618217d696cdb93c1690a",
+          "body_size": 636,
+          "entry_offset": 0
+        },
+        "owner.render.mizar.eye": {
+          "section_kind": "overlay",
+          "body_sha256": "7f585ba84c724a3454ff5a63b779e0d78cec337de598a49ac859a8efd172d0d5",
+          "body_size": 644,
+          "entry_offset": 0,
+          "overlay_slot": 68
+        },
+        "owner.render.mizar.ball": {
+          "section_kind": "overlay",
+          "body_sha256": "8265f0239f07244bffa9f09607fd6daeb9ce2e08ab7fc89f1dd0c04c38192c10",
+          "body_size": 356,
+          "entry_offset": 0,
+          "overlay_slot": 68
+        },
         "owner.weaponShortcut.vela": {
           "section_kind": "overlay",
           "overlay_slot": 15,
@@ -16083,6 +16187,12 @@
           "overlay_slot": 14,
           "body_sha256": "b6cd85f025e802fffa2cd7bb79d8b64ae0a8488e6b2467cf9857fe62388e1532",
           "body_size": 564,
+          "entry_offset": 0
+        },
+        "game.lightPrepare": {
+          "section_kind": "main",
+          "body_sha256": "9d4bde3e752a8541409a35478a42df5d18ff86104d8430608229f5b890e38d2c",
+          "body_size": 736,
           "entry_offset": 0
         },
         "sdk.bzero": {
@@ -19512,6 +19622,22 @@
         "render.keyboard.key_draw": {
           "source": "owner.renderer.keyboard",
           "instruction_offset": 10064
+        },
+        "render.mizar.eye.tracer_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 140
+        },
+        "render.mizar.eye.glow_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 368
+        },
+        "render.mizar.eye.flare_return": {
+          "source": "owner.render.mizar.eye",
+          "instruction_offset": 616
+        },
+        "render.mizar.ball.sprite_return": {
+          "source": "owner.render.mizar.ball",
+          "instruction_offset": 332
         },
         "weaponShortcut.vela.return": {
           "source": "owner.weaponShortcut.vela",

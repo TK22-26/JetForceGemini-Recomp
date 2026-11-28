@@ -53,6 +53,11 @@ class CadenceTests(unittest.TestCase):
   self.assertEqual(r["intervals_over_1_5_target"],1)
   self.assertEqual(r["intervals_over_33_333_ms"],1)
   self.assertEqual(r["missing_render_rows"],1);self.assertEqual(r["queue_dropped_cumulative_max"],1)
+ def test_displayed_scene_can_lag_last_submitted_scene(self):
+  header="elapsed_us,render_frame,interval_us,scene_frames,scene_age_us,vi,queue_dropped,output_vi,output_phase,output_count\n"
+  lines=[header,"0,1,0,2,50,12,0,8,6,8\n","8333,2,8333,2,8383,12,0,8,7,8\n"]
+  self.assertEqual(analyze_frames(lines)["present_intervals_ms"]["n"],1)
+  with self.assertRaisesRegex(ValueError,"incomplete"):analyze_frames([header,"0,1,0,2,50,12,0,8,6\n"])
  def test_csv_partial_header_and_window(self):
   header="elapsed_us,render_frame,interval_us,scene_frames,scene_age_us,vi,queue_dropped\n"
   r=analyze_frames([header,"0,1,0,1,0,2,0\n","50000,2,50000,2,0,6,0\n","58000,3,8000,2,8000,6,0\n","partial"],first_vi=6)

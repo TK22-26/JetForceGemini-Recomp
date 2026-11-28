@@ -125,6 +125,7 @@ if(JFG_ENABLE_RT64)
     include(cmake/renderer/rt64_presentation_timer.cmake)
     include(cmake/renderer/rt64_depth_bounds.cmake)
     include(cmake/renderer/rt64_interpolation.cmake)
+    include(cmake/renderer/rt64_color_interpolation.cmake)
     include(cmake/renderer/rt64_enhanced_shadows.cmake)
 
     # The pinned Plume D3D12 backend assumes every CopyTextureRegion

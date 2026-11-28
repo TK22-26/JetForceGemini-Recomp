@@ -1,5 +1,6 @@
 #pragma once
 #include "video_settings_dialog.hpp"
+#include "../../include/jfg/renderer/live_video.hpp"
 #include <array>
 #include <cstdint>
 namespace jfg::frontend {

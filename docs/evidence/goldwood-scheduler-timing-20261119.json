@@ -1,0 +1,365 @@
+{
+  "region": "NTSC-U",
+  "clock": "N64 CP0 Count at 46,875,000 Hz and native steady wall clock",
+  "event": "viFrameSync return in mode 16",
+  "physical": {
+    "365": {
+      "samples": 100,
+      "seconds": 5.415619,
+      "sync_returns_per_s": 18.2805,
+      "median_ms": 50.2888,
+      "p95_ms": 66.8732,
+      "retrace_intervals": {
+        "3": 76,
+        "4": 19,
+        "5": 4
+      }
+    },
+    "93": {
+      "samples": 408,
+      "seconds": 27.27882,
+      "sync_returns_per_s": 14.92,
+      "median_ms": 66.8598,
+      "p95_ms": 83.6895,
+      "retrace_intervals": {
+        "3": 40,
+        "4": 324,
+        "5": 42,
+        "6": 1
+      }
+    },
+    "92": {
+      "samples": 192,
+      "seconds": 9.577529,
+      "sync_returns_per_s": 19.9425,
+      "median_ms": 50.0658,
+      "p95_ms": 50.2879,
+      "retrace_intervals": {
+        "3": 191
+      }
+    },
+    "47": {
+      "samples": 1232,
+      "seconds": 62.079422,
+      "sync_returns_per_s": 19.8294,
+      "median_ms": 50.2532,
+      "p95_ms": 50.2828,
+      "retrace_intervals": {
+        "3": 1210,
+        "4": 21
+      }
+    }
+  },
+  "native": {
+    "checkpoint-47-0": {
+      "room_windows": [
+        {
+          "room": 47,
+          "first_s": 61.631497,
+          "last_s": 106.378633,
+          "whole": {
+            "samples": 1339,
+            "seconds": 44.747136,
+            "sync_returns_per_s": 29.9014,
+            "median_ms": 33.429,
+            "p95_ms": 34.51,
+            "retrace_intervals": {
+              "2": 1337,
+              "3": 1
+            }
+          },
+          "interior": {
+            "samples": 1279,
+            "seconds": 42.722302,
+            "sync_returns_per_s": 29.9141,
+            "median_ms": 33.426,
+            "p95_ms": 34.473,
+            "retrace_intervals": {
+              "2": 1278
+            }
+          }
+        }
+      ],
+      "host_clock_enabled": true,
+      "runtime_build_sha256": "141ddd15c87ba0eb8718f1cd30b75b74ebf7d23a728154252c75591a41e42fbb",
+      "input_sha256": "4ab9460edc770ff970e0fc00f670c7aea57524b7d1f93a4f800f2edc81eecf31"
+    },
+    "checkpoint-47-120": {
+      "room_windows": [
+        {
+          "room": 47,
+          "first_s": 53.612475,
+          "last_s": 106.263725,
+          "whole": {
+            "samples": 1535,
+            "seconds": 52.65125,
+            "sync_returns_per_s": 29.1351,
+            "median_ms": 33.4825,
+            "p95_ms": 35.781,
+            "retrace_intervals": {
+              "2": 1467,
+              "3": 54,
+              "4": 13
+            }
+          },
+          "interior": {
+            "samples": 1483,
+            "seconds": 50.612053,
+            "sync_returns_per_s": 29.2816,
+            "median_ms": 33.4775,
+            "p95_ms": 35.318,
+            "retrace_intervals": {
+              "2": 1431,
+              "3": 38,
+              "4": 13
+            }
+          }
+        }
+      ],
+      "host_clock_enabled": true,
+      "runtime_build_sha256": "141ddd15c87ba0eb8718f1cd30b75b74ebf7d23a728154252c75591a41e42fbb",
+      "input_sha256": "4ab9460edc770ff970e0fc00f670c7aea57524b7d1f93a4f800f2edc81eecf31"
+    },
+    "checkpoint-92-0": {
+      "room_windows": [
+        {
+          "room": 92,
+          "first_s": 53.261814,
+          "last_s": 106.567625,
+          "whole": {
+            "samples": 1595,
+            "seconds": 53.305811,
+            "sync_returns_per_s": 29.9029,
+            "median_ms": 33.4655,
+            "p95_ms": 34.261,
+            "retrace_intervals": {
+              "2": 1593,
+              "3": 1
+            }
+          },
+          "interior": {
+            "samples": 1535,
+            "seconds": 51.29978,
+            "sync_returns_per_s": 29.9027,
+            "median_ms": 33.466,
+            "p95_ms": 34.162,
+            "retrace_intervals": {
+              "2": 1533,
+              "3": 1
+            }
+          }
+        }
+      ],
+      "host_clock_enabled": true,
+      "runtime_build_sha256": "3175e735ab76288fe0c5a4fc58120daeee8719d1d88f28725f619c19c2c1d302",
+      "input_sha256": "4ab9460edc770ff970e0fc00f670c7aea57524b7d1f93a4f800f2edc81eecf31"
+    },
+    "checkpoint-92-120": {
+      "room_windows": [
+        {
+          "room": 92,
+          "first_s": 53.670324,
+          "last_s": 106.524639,
+          "whole": {
+            "samples": 1558,
+            "seconds": 52.854315,
+            "sync_returns_per_s": 29.4583,
+            "median_ms": 33.45,
+            "p95_ms": 35.1,
+            "retrace_intervals": {
+              "2": 1517,
+              "3": 34,
+              "4": 6
+            }
+          },
+          "interior": {
+            "samples": 1500,
+            "seconds": 50.814368,
+            "sync_returns_per_s": 29.4995,
+            "median_ms": 33.447,
+            "p95_ms": 35.04,
+            "retrace_intervals": {
+              "2": 1465,
+              "3": 28,
+              "4": 6
+            }
+          }
+        }
+      ],
+      "host_clock_enabled": true,
+      "runtime_build_sha256": "3175e735ab76288fe0c5a4fc58120daeee8719d1d88f28725f619c19c2c1d302",
+      "input_sha256": "4ab9460edc770ff970e0fc00f670c7aea57524b7d1f93a4f800f2edc81eecf31"
+    },
+    "route-0": {
+      "room_windows": [
+        {
+          "room": 365,
+          "first_s": 228.038323,
+          "last_s": 233.418737,
+          "whole": {
+            "samples": 162,
+            "seconds": 5.380414,
+            "sync_returns_per_s": 29.9233,
+            "median_ms": 33.473,
+            "p95_ms": 34.411,
+            "retrace_intervals": {
+              "2": 161
+            }
+          },
+          "interior": {
+            "samples": 102,
+            "seconds": 3.376238,
+            "sync_returns_per_s": 29.915,
+            "median_ms": 33.473,
+            "p95_ms": 34.411,
+            "retrace_intervals": {
+              "2": 101
+            }
+          }
+        },
+        {
+          "room": 93,
+          "first_s": 233.567933,
+          "last_s": 260.747336,
+          "whole": {
+            "samples": 814,
+            "seconds": 27.179403,
+            "sync_returns_per_s": 29.9124,
+            "median_ms": 33.414,
+            "p95_ms": 35.419,
+            "retrace_intervals": {
+              "2": 813
+            }
+          },
+          "interior": {
+            "samples": 754,
+            "seconds": 25.170414,
+            "sync_returns_per_s": 29.9161,
+            "median_ms": 33.411,
+            "p95_ms": 35.409,
+            "retrace_intervals": {
+              "2": 753
+            }
+          }
+        },
+        {
+          "room": 92,
+          "first_s": 260.947809,
+          "last_s": 355.35544,
+          "whole": {
+            "samples": 2825,
+            "seconds": 94.407631,
+            "sync_returns_per_s": 29.9128,
+            "median_ms": 33.437,
+            "p95_ms": 34.411,
+            "retrace_intervals": {
+              "2": 2824
+            }
+          },
+          "interior": {
+            "samples": 2765,
+            "seconds": 92.400685,
+            "sync_returns_per_s": 29.9132,
+            "median_ms": 33.4355,
+            "p95_ms": 34.392,
+            "retrace_intervals": {
+              "2": 2764
+            }
+          }
+        }
+      ],
+      "host_clock_enabled": true,
+      "runtime_build_sha256": "141ddd15c87ba0eb8718f1cd30b75b74ebf7d23a728154252c75591a41e42fbb",
+      "input_sha256": "94dcab45b8549bee7d0c994ddf6e353a8f931304f965adb4e960d7ce71b60cd9"
+    },
+    "route-120": {
+      "room_windows": [
+        {
+          "room": 365,
+          "first_s": 230.541971,
+          "last_s": 235.94202,
+          "whole": {
+            "samples": 162,
+            "seconds": 5.400049,
+            "sync_returns_per_s": 29.8145,
+            "median_ms": 33.469,
+            "p95_ms": 35.126,
+            "retrace_intervals": {
+              "2": 160,
+              "3": 1
+            }
+          },
+          "interior": {
+            "samples": 102,
+            "seconds": 3.392784,
+            "sync_returns_per_s": 29.7691,
+            "median_ms": 33.372,
+            "p95_ms": 34.802,
+            "retrace_intervals": {
+              "2": 100,
+              "3": 1
+            }
+          }
+        },
+        {
+          "room": 93,
+          "first_s": 236.091393,
+          "last_s": 263.3222,
+          "whole": {
+            "samples": 812,
+            "seconds": 27.230807,
+            "sync_returns_per_s": 29.7824,
+            "median_ms": 33.439,
+            "p95_ms": 34.55,
+            "retrace_intervals": {
+              "2": 804,
+              "3": 7
+            }
+          },
+          "interior": {
+            "samples": 752,
+            "seconds": 25.22159,
+            "sync_returns_per_s": 29.7761,
+            "median_ms": 33.435,
+            "p95_ms": 34.54,
+            "retrace_intervals": {
+              "2": 744,
+              "3": 7
+            }
+          }
+        },
+        {
+          "room": 92,
+          "first_s": 263.521162,
+          "last_s": 355.236794,
+          "whole": {
+            "samples": 2729,
+            "seconds": 91.715632,
+            "sync_returns_per_s": 29.7441,
+            "median_ms": 33.4415,
+            "p95_ms": 34.24,
+            "retrace_intervals": {
+              "2": 2697,
+              "3": 31
+            }
+          },
+          "interior": {
+            "samples": 2669,
+            "seconds": 89.692415,
+            "sync_returns_per_s": 29.7461,
+            "median_ms": 33.4415,
+            "p95_ms": 34.219,
+            "retrace_intervals": {
+              "2": 2638,
+              "3": 30
+            }
+          }
+        }
+      ],
+      "host_clock_enabled": true,
+      "runtime_build_sha256": "141ddd15c87ba0eb8718f1cd30b75b74ebf7d23a728154252c75591a41e42fbb",
+      "input_sha256": "94dcab45b8549bee7d0c994ddf6e353a8f931304f965adb4e960d7ce71b60cd9"
+    }
+  },
+  "physical_movement_reference": "The retained v4 capture recorded no stick, position or actor identity."
+}

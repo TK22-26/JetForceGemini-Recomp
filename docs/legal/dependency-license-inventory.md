@@ -17,6 +17,7 @@ transitive package bill of materials.
 | RT64 | Native renderer | [MIT notice](../../patches/rt64/LICENSE.upstream) |
 | Plume | Graphics platform support | [MIT notice](../../patches/plume/LICENSE.upstream) |
 | CIC-NUS-6105 algorithm | Challenge-response implementation | [X-Scale notice](../../patches/cic/LICENSE.upstream) and source attribution |
+| CEN64 | RSP instruction execution for Windows x64 NTSC-U timing | [BSD three-clause license](../../patches/cen64/LICENSE.upstream) and pinned source in the dependency lock |
 | N64ModernRuntime | Evaluated runtime reference; not the project's native bridge | GPL-3.0-only at the lock pin |
 | JFG decompilation | Local build input and symbol-fact consultation | Attribution in [third-party notices](../../THIRD_PARTY_NOTICES.md) |
 

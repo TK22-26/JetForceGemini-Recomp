@@ -125,7 +125,7 @@ with the profile. Xbox/XInput and supported SDL gamepads use their matching
 button labels. A saved disconnected device retains its bindings.
 
 **Controller Mapping** preserves the original game's button mapping.
-**Modern Controls (Experimental)** adds action bindings, dual-stick movement
+**Modern Controls** adds action bindings, dual-stick movement
 and aiming, and mouse look. The modes remain available alongside one another;
 there is no separate experimental gameplay toggle. Buttons, Sensitivity &
 behavior, and Advanced have their own tabs. Keyboard bindings remain editable
@@ -139,7 +139,7 @@ other supported settings are saved per player. Keyboard **Original movement
 acceleration** is under Advanced and defaults off.
 
 See [PC controls](../features/pc-controls.md) for implementation evidence,
-settings and remaining experimental limitations. Original mapping and modern
+settings and remaining limitations. Original mapping and modern
 bindings are retained separately when switching modes.
 
 ## Audio
@@ -256,6 +256,10 @@ its own animation and 4.62-second lifetime; arrivals and consecutive duplicates
 do not reset it. Reduced motion disables movement. A burst retains the eight
 newest notices, without a waiting queue. Live-map mod-error notices use the same
 presentation. [Implementation and validation](issues/launcher-notification-stack.md).
+
+## Original N64 bug fixes (local candidate)
+
+Open **Game > Settings...** and use **Fix native N64 bugs** under **Gameplay**. It starts On for new and existing profiles. Switch it Off to restore the original USA departure music selections, camera angle steps, Tawfret camera prop, pickups showing through vines and stationary ship exhaust. Both the desktop window and the in-game **Video > Enhancements** menu save the same preference immediately. Music changes take effect on a subsequent departure.
 
 ## Data folder (v1.3 candidate)
 

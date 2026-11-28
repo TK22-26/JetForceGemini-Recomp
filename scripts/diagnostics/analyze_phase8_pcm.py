@@ -31,6 +31,9 @@ def read_events(path: Path) -> list[dict[str, int | str]]:
                     "event": row["event"],
                     "queued_bytes": int(row["queued_bytes"]),
                     "consumed_bytes": int(row["consumed_bytes"]),
+                    **{key: int(row[key]) for key in (
+                        "delivered_frames", "missing_frames", "stretched_frames"
+                    ) if row.get(key)},
                 }
             )
     return events
@@ -124,20 +127,24 @@ def main() -> int:
         (right - left) / 1000.0
         for left, right in zip(pause_starts, pause_starts[1:])
     ]
-    host_timeline = insert_host_pauses(pcm, pauses, args.rate)
-
-    decoded_image = spectrogram_image(
-        pcm, args.rate, "Decoded PCM (before SDL host timing)"
-    )
-    host_image = spectrogram_image(
-        host_timeline, args.rate, "Estimated host timeline (device pauses inserted)"
-    )
-    combined = Image.new("RGB", (1400, 904), "black")
-    combined.paste(decoded_image, (0, 0))
-    combined.paste(host_image, (0, 452))
+    final = events[-1] if events else {}
+    clocked = any(final.get(key, 0) for key in ("delivered_frames", "missing_frames"))
+    decoded_image = spectrogram_image(pcm, args.rate, "Decoded PCM (before SDL host timing)")
+    if clocked:
+        # The raw capture contains source samples. The endpoint counters
+        # measure duration, but cannot reconstruct the overlap-add waveform.
+        image = decoded_image
+    else:
+        host_image = spectrogram_image(
+            insert_host_pauses(pcm, pauses, args.rate),
+            args.rate, "Estimated host timeline (device pauses inserted)"
+        )
+        image = Image.new("RGB", (1400, 904), "black")
+        image.paste(decoded_image, (0, 0))
+        image.paste(host_image, (0, 452))
     image_path = Path(str(args.output_prefix) + ".spectrogram.png")
     image_path.parent.mkdir(parents=True, exist_ok=True)
-    combined.save(image_path)
+    image.save(image_path)
 
     summary = {
         "kind": "jfg-phase8-pcm-analysis",
@@ -158,6 +165,9 @@ def main() -> int:
             event["event"] == "underrun" for event in events
         ),
         "routine_host_skipping": len(pauses) >= 3,
+        **({"device_delivered_frames": final["delivered_frames"],
+            "device_missing_frames": final["missing_frames"],
+            "device_stretched_frames": final["stretched_frames"]} if clocked else {}),
         "spectrogram": str(image_path),
     }
     summary_path = Path(str(args.output_prefix) + ".summary.json")

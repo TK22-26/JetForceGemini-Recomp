@@ -57,19 +57,32 @@ static JFG_TIMING_INLINE unsigned cache_fetch(unsigned pc) {
  unsigned a=pc&0x1fffffff,tag=a&~0xfffU;CacheLine* l=&ic[(a>>5)&511];
  ++cache_stats[0];
  if(l->valid&&l->tag==tag) { ++cache_stats[1];return 1; }
- else { ++cache_stats[2];l->valid=1;l->tag=tag;return 48; }
+ else { JfgRdramBankTraffic* bank=jfg_clock_bank(cache_address_state,a);
+ if(bank)++bank->instruction_fill;
+ ++cache_stats[2];l->valid=1;l->tag=tag;return 48; }
 }
 static JFG_TIMING_INLINE unsigned cache_data(unsigned address,unsigned write) {
  address=cache_address(address,1);
  unsigned cost=1;
  unsigned a=address&0x1fffffff,tag=a&~0xfffU;CacheLine* l;
  ++cache_stats[write?4:3];
- if((address&0xe0000000U)!=0x80000000U) {++cache_stats[8];return 1;}
+ if((address&0xe0000000U)!=0x80000000U) {
+  ++cache_stats[8];
+  JfgRdramBankTraffic* bank=jfg_clock_bank(cache_address_state,address);
+  if(bank && (address&0xe0000000U)==0xa0000000U) {
+   if(write)++bank->uncached_write;else ++bank->uncached_read;
+  }
+  return 1;
+ }
  l=&dc[(a>>4)&511];
  if(l->valid&&l->tag==tag) {++cache_stats[5];}
  else {
+  JfgRdramBankTraffic* bank=jfg_clock_bank(cache_address_state,a);
+  if(bank)++bank->data_fill;
   ++cache_stats[6];cost=40;
-  if(l->valid&&l->dirty){++cache_stats[7];cost+=40;}
+  if(l->valid&&l->dirty){JfgRdramBankTraffic* evicted=jfg_clock_bank(cache_address_state,l->tag);
+   if(evicted)++evicted->writeback;
+   ++cache_stats[7];cost+=40;}
   l->valid=1;l->dirty=0;l->tag=tag;
  }
  if(write)l->dirty=1;
@@ -84,13 +97,17 @@ static unsigned cache_operation(unsigned op,unsigned address) {
   l=&ic[(a>>5)&511];hit=l->valid&&l->tag==tag;
   if(op==0)l->valid=0;
   else if(op==0x10){if(hit)l->valid=0;}
-  else if(op==0x14){l->valid=1;l->tag=tag;cost+=48;}
+  else if(op==0x14){JfgRdramBankTraffic* bank=jfg_clock_bank(cache_address_state,a);
+   if(bank)++bank->instruction_fill;
+   l->valid=1;l->tag=tag;cost+=48;}
   else if(op==0x18){if(hit)cost+=48;}
   else ++cache_stats[11];
  } else {
   l=&dc[(a>>4)&511];hit=l->valid&&l->tag==tag;
   if(op==1||op==0x15||op==0x19) {
-   if((op==1?l->valid:hit)&&l->dirty){++cache_stats[7];cost+=40;l->dirty=0;}
+   if((op==1?l->valid:hit)&&l->dirty){JfgRdramBankTraffic* evicted=jfg_clock_bank(cache_address_state,l->tag);
+   if(evicted)++evicted->writeback;
+   ++cache_stats[7];cost+=40;l->dirty=0;}
    if(op==1||(op==0x15&&hit))l->valid=0;
   } else if(op==0x11){if(hit){l->valid=0;l->dirty=0;}}
   else ++cache_stats[11];

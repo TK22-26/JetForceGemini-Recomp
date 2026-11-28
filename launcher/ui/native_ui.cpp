@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_ui.hpp"
+#include "../../include/jfg/runtime/original_bug_fixes.hpp"
 #include "../native/video_settings_protocol.hpp"
 #include "fallback_overlay.hpp"
 #include "frontend_build_info.hpp"
@@ -39,6 +40,7 @@
 #include <sstream>
 #include <string>
 #include <windows.h>
+#include <windowsx.h>
 #include <wrl/client.h>
 #include <xinput.h>
 namespace fs = std::filesystem;
@@ -1553,7 +1555,8 @@ void check(HRESULT r) {
 }
 } // namespace
 bool FrontendUiInit(HWND w, const fs::path &profile,
-                    std::function<void(const std::string &)> action, const std::string &tool, bool previewUpdate, FrontendVideoApply applyVideo) {
+                    std::function<void(const std::string &)> action, const std::string &tool, bool previewUpdate, FrontendVideoApply applyVideo,
+                    std::function<bool(bool)> applyOriginalBugFixes) {
   try {
     surface = std::make_unique<Surface>();
     auto &s = *surface;
@@ -1646,6 +1649,7 @@ bool FrontendUiInit(HWND w, const fs::path &profile,
     s.ui.updatePreview = previewUpdate;
     s.ui.action = std::move(action);
     s.ui.applyOverlayVideo = std::move(applyVideo);
+    s.ui.applyOriginalBugFixes = std::move(applyOriginalBugFixes);
     s.ui.controllerWindow=tool=="controllers";
     s.ui.aboutWindow=tool=="about";
     s.ui.doc = s.context->LoadDocument(tool=="about"?"about-window.rml":tool=="audio"?"audio-settings.rml":tool=="settings"?"settings.rml":tool=="video"?"video-settings.rml":tool.empty() || s.ui.controllerWindow?"main.rml":tool=="map"?"live-map.rml":"live-inventory.rml");
@@ -1872,6 +1876,12 @@ void FrontendUiMessage(UINT m, WPARAM w, LPARAM l, HWND source) {
     RmlWin32::WindowProcedure(surface->context,surface->ime,surface->window,m,w,l);return;
   }
   if(surface && surface->video) {
+    // Windows supplies the click position on both button events. A capture
+    // change or queued mouse leave can clear RmlUi's hover between them.
+    if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
+      surface->context->ProcessMouseMove(GET_X_LPARAM(l), GET_Y_LPARAM(l),
+                                         RmlWin32::GetKeyModifierState());
+    }
     if(surface->video->keyboard(m,w))return;
     RmlWin32::WindowProcedure(surface->context,surface->ime,surface->window,m,w,l);return;
   }
@@ -1957,6 +1967,18 @@ void FrontendUiMessage(UINT m, WPARAM w, LPARAM l, HWND source) {
   if (surface && surface->context)
     RmlWin32::WindowProcedure(surface->context, surface->ime, surface->window,
                               m, w, l);
+}
+void FrontendUiVideoApplied(jfg::GraphicsApi api, bool recovered) {
+  if (!surface) return;
+  auto& ui = surface->ui;
+  const char* notice = "The requested graphics API was unavailable. The previous renderer is active.";
+  if (recovered) ui.toast(notice);
+  if (ui.combined && ui.current == "video" &&
+      (recovered || ui.overlayVideo.rendering.graphics_api != api)) {
+    ui.overlayVideo.rendering.graphics_api = api;
+    if (recovered) ui.overlayVideoNotice = notice;
+    ui.modal("video");
+  }
 }
 void FrontendUiPanel(const std::string &name) {
   if (surface) {

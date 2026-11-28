@@ -1,8 +1,10 @@
 #include "live_window.hpp"
+#include "jfg/renderer/live_video.hpp"
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 #include "jfg/renderer/actor_lod_presentation.hpp"
 #include "jfg/renderer/fog_settings.hpp"
 #include "jfg/renderer/shadow_settings.hpp"
+#include "jfg/runtime/original_bug_fixes.hpp"
 #include "jfg/renderer/video_settings.hpp"
 #include <cstdlib>
 #include <future>
@@ -55,6 +57,7 @@ LiveRt64Window::LiveRt64Window(jfg::WindowInputMailbox &input,
             parent, nullptr, instance_, this);
       }
       if (window_) {
+        SetPropW(window_, jfg::live_video::capability, reinterpret_cast<HANDLE>(1));
         SetTimer(window_, kCaptureTimer, 16U, nullptr);
         // The render child and launcher root belong to separate processes.
         // Foreground-only delivery depends on which hosted window receives
@@ -131,6 +134,13 @@ LRESULT CALLBACK LiveRt64Window::window_proc(HWND window, UINT message,
     self->capture_suspended_ = message == WM_ENTERSIZEMOVE;
     self->sync_mouse_capture();
   }
+  if (message == jfg::live_video::request_message && GetParent(window) &&
+      reinterpret_cast<HWND>(lparam) == GetAncestor(window, GA_ROOT) &&
+      GetPropW(reinterpret_cast<HWND>(lparam), L"JfgFrontend") &&
+      jfg::live_video::unpack(wparam)) {
+    self->video_request.store(static_cast<std::uint32_t>(wparam), std::memory_order_release);
+    return 1;
+  }
   if (message == WM_APP + 29 && wparam <= 1 &&
       reinterpret_cast<HWND>(lparam) == GetAncestor(window, GA_ROOT)) {
     jfg::show_controller_weapon_shortcuts.store(wparam != 0);
@@ -140,6 +150,11 @@ LRESULT CALLBACK LiveRt64Window::window_proc(HWND window, UINT message,
       reinterpret_cast<HWND>(lparam) == GetAncestor(window, GA_ROOT)) {
     jfg::configure_shadow_quality(wparam ? jfg::ShadowQuality::enhanced
                                          : jfg::ShadowQuality::original);
+    return 1;
+  }
+  if (message == jfg::original_bug_fixes_message && wparam <= 1 && GetParent(window) &&
+      reinterpret_cast<HWND>(lparam) == GetAncestor(window, GA_ROOT)) {
+    jfg::original_bug_fixes_requested.store(wparam != 0);
     return 1;
   }
   if (message == WM_APP + 27 && wparam <= 1 &&

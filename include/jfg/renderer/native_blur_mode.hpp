@@ -23,8 +23,8 @@ inline unsigned diagnostic_blur_mode() {
     }();
     return mode;
 }
-// Configured before renderer threads start. Kept separate from private diagnostics
-// so a normal launch always honors the saved preference.
+// The submission owner publishes startup and live blur choices. The draw path
+// samples the latest preference independently of private diagnostic overrides.
 inline std::atomic<BlurMode>& native_blur_preference() {
     static std::atomic<BlurMode> mode{BlurMode::reduced};
     return mode;

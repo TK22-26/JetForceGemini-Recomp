@@ -41,6 +41,11 @@ BizHawk bdddf4a58aa1a022afb11dc73294a81a5aa7bbd5.
 #define JFG_CLOCK_NOINLINE __attribute__((noinline,unused))
 #endif
 typedef struct { unsigned tag,valid,dirty; } JfgTimingCacheLine;
+// Counts memory transactions at their physical 1 MiB RDRAM bank. MMIO, ROM,
+// and cache hits do not reach RDRAM. Kept separate from aggregate CPU stats.
+typedef struct {
+ uint64_t instruction_fill, data_fill, writeback, uncached_read, uncached_write;
+} JfgRdramBankTraffic;
 // Shared host state only. The native event handler and generated instruction
 // fast path access the same storage; no guest clocks or observations are cached.
 typedef struct JfgOriginalTimingFast {
@@ -65,6 +70,7 @@ typedef struct JfgOriginalTimingFast {
  volatile uint64_t* io_guest_count;
  JfgTimingCacheLine *instruction_cache,*data_cache;
  uint64_t* cache_counters;
+ JfgRdramBankTraffic* rdram_banks;
 } JfgOriginalTimingFast;
 #ifdef __cplusplus
 extern "C" {
@@ -101,23 +107,43 @@ static JFG_CLOCK_INLINE unsigned jfg_clock_translate(const JfgOriginalTimingFast
 static JFG_CLOCK_INLINE unsigned jfg_clock_address(JfgOriginalTimingFast* s,unsigned a) {
  return jfg_clock_translate(s,s?s->rdram:NULL,a,s?s->cache_counters:NULL);
 }
+static JFG_CLOCK_INLINE JfgRdramBankTraffic* jfg_clock_bank(const JfgOriginalTimingFast* s, unsigned address) {
+ const unsigned physical=address&0x1fffffffU;
+ return s && s->rdram_banks && physical<s->timing_rdram_size && physical<0x800000U
+     ? &s->rdram_banks[physical>>20] : NULL;
+}
 static JFG_CLOCK_INLINE unsigned jfg_clock_fetch(JfgOriginalTimingFast* s,unsigned pc) {
  unsigned a=jfg_clock_address(s,pc)&0x1fffffffU,tag=a&~0xfffU;
  JfgTimingCacheLine* line=&s->instruction_cache[(a>>5)&511U];
  ++s->cache_counters[0];
  if(line->valid && line->tag==tag){++s->cache_counters[1];return 1;}
+ JfgRdramBankTraffic* bank=jfg_clock_bank(s,a);
+ if(bank)++bank->instruction_fill;
  ++s->cache_counters[2];line->valid=1;line->tag=tag;return 48;
 }
 static JFG_CLOCK_INLINE unsigned jfg_clock_data(JfgOriginalTimingFast* s,unsigned address,unsigned write) {
  unsigned a,tag,cost=1;JfgTimingCacheLine* line;
  address=jfg_clock_address(s,address);a=address&0x1fffffffU;tag=a&~0xfffU;
  ++s->cache_counters[write?4:3];
- if((address&0xe0000000U)!=0x80000000U){++s->cache_counters[8];return 1;}
+ if((address&0xe0000000U)!=0x80000000U){
+  ++s->cache_counters[8];
+  JfgRdramBankTraffic* bank=jfg_clock_bank(s,address);
+  if(bank && (address&0xe0000000U)==0xa0000000U) {
+   if(write)++bank->uncached_write;else ++bank->uncached_read;
+  }
+  return 1;
+ }
  line=&s->data_cache[(a>>4)&511U];
  if(line->valid && line->tag==tag)++s->cache_counters[5];
  else {
+  JfgRdramBankTraffic* bank=jfg_clock_bank(s,a);
+  if(bank)++bank->data_fill;
   ++s->cache_counters[6];cost=40;
-  if(line->valid && line->dirty){++s->cache_counters[7];cost+=40;}
+  if(line->valid && line->dirty){
+   JfgRdramBankTraffic* evicted=jfg_clock_bank(s,line->tag);
+   if(evicted)++evicted->writeback;
+   ++s->cache_counters[7];cost+=40;
+  }
   line->valid=1;line->dirty=0;line->tag=tag;
  }
  if(write)line->dirty=1;

@@ -159,6 +159,24 @@ if(JFG_ENABLE_GENERATED_CODE)
             set_property(SOURCE src/boot/native_collision.cpp APPEND PROPERTY COMPILE_OPTIONS /wd4702)
         endif()
 
+        if(WIN32 AND MSVC AND JFG_BUILD_PHASE8_LIVE)
+            # Generated routines that use device registers complete those accesses
+            # without a page fault (PERF-DEVICE-CLOCK-20261124); nothing else changes.
+            set(jfg_direct_io_body "${CMAKE_CURRENT_BINARY_DIR}/phase6-private/direct-io-access.inc")
+            add_custom_command(OUTPUT "${jfg_direct_io_body}"
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/prepare_direct_io_access.py"
+                    --generated-root "${JFG_GENERATED_ROOT}" --output "${jfg_direct_io_body}"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/prepare_direct_io_access.py"
+                    "${JFG_GENERATED_ROOT}/sources.json"
+                    "${JFG_GENERATED_ROOT}/game-descriptor.json"
+                VERBATIM)
+            set_source_files_properties("${jfg_direct_io_body}" PROPERTIES HEADER_FILE_ONLY TRUE)
+            target_sources(jfg-native-boot PRIVATE src/boot/direct_io_access.cpp "${jfg_direct_io_body}")
+            target_compile_definitions(jfg-native-boot PRIVATE JFG_DIRECT_IO_ACCESS_ENABLED=1
+                "JFG_DIRECT_IO_ACCESS_BODY=\"${jfg_direct_io_body}\"")
+            set_property(SOURCE src/boot/direct_io_access.cpp APPEND PROPERTY COMPILE_OPTIONS /wd4702)
+        endif()
+
         if(WIN32 AND MSVC AND JFG_BUILD_PHASE8_LIVE AND JFG_EXPERIMENTAL_NATIVE_PLAY_TIMING)
             set(jfg_direct_mi_mask_body "${CMAKE_CURRENT_BINARY_DIR}/phase6-private/direct-mi-mask-access.inc")
             add_custom_command(OUTPUT "${jfg_direct_mi_mask_body}"
@@ -260,6 +278,33 @@ if(JFG_ENABLE_GENERATED_CODE)
             endif()
         endif()
 
+        if(WIN32 AND jfg_regional_native AND JFG_BUILD_PHASE8_LIVE)
+            # Only presentation-added probes use this private, untimed copy.
+            set(jfg_camera_generator "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/prepare_camera_probe.py")
+            set(jfg_camera_metadata "${JFG_GENERATED_ROOT}/native-operations.json"
+                "${JFG_GENERATED_ROOT}/game-descriptor.json" "${JFG_GENERATED_ROOT}/game-bindings.json"
+                "${JFG_GENERATED_ROOT}/support/lookup_table.c")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${jfg_camera_generator}" ${jfg_camera_metadata})
+            execute_process(COMMAND "${Python3_EXECUTABLE}" "${jfg_camera_generator}"
+                --generated-root "${JFG_GENERATED_ROOT}" --sources
+                OUTPUT_VARIABLE jfg_camera_inputs OUTPUT_STRIP_TRAILING_WHITESPACE
+                COMMAND_ERROR_IS_FATAL ANY)
+            set(jfg_camera_body "${CMAKE_CURRENT_BINARY_DIR}/phase6-private/camera-probe.inc")
+            add_custom_command(OUTPUT "${jfg_camera_body}"
+                COMMAND "${Python3_EXECUTABLE}" "${jfg_camera_generator}"
+                    --generated-root "${JFG_GENERATED_ROOT}" --output "${jfg_camera_body}"
+                DEPENDS "${jfg_camera_generator}" ${jfg_camera_inputs} ${jfg_camera_metadata}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/prepare_native_collision.py"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/regional/native_operations.py"
+                VERBATIM)
+            set_source_files_properties("${jfg_camera_body}" PROPERTIES HEADER_FILE_ONLY TRUE)
+            add_library(jfg_camera_probe_body OBJECT src/boot/native_camera_probe.c "${jfg_camera_body}")
+            _jfg_set_generated_target(jfg_camera_probe_body "${JFG_GENERATED_ROOT}/include" "${JFG_GENERATED_ROOT}")
+            target_compile_definitions(jfg_camera_probe_body PRIVATE "JFG_CAMERA_PROBE_BODY=\"${jfg_camera_body}\"")
+            target_sources(jfg-native-boot PRIVATE $<TARGET_OBJECTS:jfg_camera_probe_body>)
+            target_compile_definitions(jfg-native-boot PRIVATE JFG_CAMERA_PROBE_ENABLED=1)
+        endif()
+
         if(JFG_BUILD_PHASE8_LIVE)
             jfg_resolve_private_root(jfg_phase8_private_audio_adapter_root
                 "${JFG_PHASE8_PRIVATE_AUDIO_ADAPTER_ROOT}"
@@ -324,7 +369,7 @@ if(JFG_ENABLE_GENERATED_CODE)
         if(WIN32)
             target_sources(jfg-native-boot PRIVATE "${jfg_application_icon}")
             target_link_libraries(jfg-native-boot PRIVATE advapi32 psapi)
-            add_dependencies(jfg-native-boot jfg-support-capture)
+            add_dependencies(jfg-native-boot jfg-support-capture jfg-wer-capture)
             # Recompiled MIPS calls are ordinary host calls; boot-time overlay
             # initialization is substantially deeper than the MSVC 1 MiB
             # default, including on the deterministic guest-thread workers.

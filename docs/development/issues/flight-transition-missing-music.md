@@ -1,23 +1,80 @@
 # AUDIO-FLIGHT-045: Music absent during some flight transitions
 
 - Severity: native NTSC music omission; Walkway behavior confirmed on original hardware.
-- Status: owner classifies #45 as a native NTSC bug; correction deferred to a separate general native-bug-fixes update using a different approach. No new remedy is implemented or accepted. The Walkway override remains removed; the two Vela candidates remain individually unverified. No remote issue change or release.
-- Reported/updated: 2026-10-24 UTC intake; corrected hardware expectation 2026-10-31; rollback and runtime refactor 2026-11-01; future-update disposition 2026-11-08.
+- Status: implemented in a local USA candidate. The default-on preference corrects three US departures. Off restores each original selection. Owner listening and public release are pending.
+- Reported/updated: 2026-10-24 UTC intake; corrected hardware expectation 2026-10-31; rollback and runtime refactor 2026-11-01; future-update disposition 2026-11-08; PAL/JP clarification and approved public reply 2026-11-09; setting and validation plan 2026-11-27.
 - Original affected report: v1.4.0; Windows 10, GTX 1080, Xbox controller, 60 FPS.
 - Report: [GitHub #45](https://github.com/TK22-26/JetForceGemini-Recomp/issues/45).
 
-## Current finding and remedy
+## November 27 implementation
 
-On November 8 the owner explicitly classified #45 as a **native NTSC issue** and
-deferred its correction to a **separate general native-bug-fixes update**, using
-a different approach. The implementation and release date are not yet selected.
+**Game > Settings > Gameplay > Fix native N64 bugs** defaults to On in new and existing profiles. The in-game controller menu exposes the same preference under Video > Enhancements. Each toggle saves immediately. A departure uses the setting selected when the game commits to its tune, through the loaded header and subsequent tune calls during that shot.
+
+| Departure | US with fixes Off | PAL and JP original headers | US with fixes On |
+| --- | ---: | ---: | ---: |
+| Walkway outbound, 15/1 | 2 | 7 | 7 |
+| Vela leaving Sekhmet, 88/0 | 21 | 7 | 7 |
+| Vela leaving Goldwood Lodge, 20/0 | 23 | 7 | 7 |
+
+All three ROMs were inspected at the corresponding scene headers and sequence assets. Copied-profile US Play traces reached each departure under both settings. They recorded the predicted and loaded-header corrections with On and the original three header selections with Off. Inbound Walkway and the Water Ruin control received no override. A continuous handoff can keep playing without issuing another tune-start command. The owner's physical NTSC comparison covers outbound Walkway. Individual hardware listening for the Vela departures and listening to the current mix remain open.
+
+The same preference controls the four low camera-angle bits, the chief's visible camera helper, pickup occlusion behind opaque vine texels, and the two stationary blue engine rings during Juno's departure. The sections below preserve the original plan and earlier builds. [Flight logic](../../../include/jfg/runtime/flight_transition_music.hpp) and [ship evidence](ship-boosters-stay-in-place.md).
+
+The standalone **Game > Settings** window was also exercised on an isolated desktop during ordinary Play. It saved Off and On and changed the running renderer's preference on both clicks. The focused suite passed 497 music-boundary checks, including a setting change between tune prediction and header load, repeated calls within one shot and a new entry into the same shot. An initial launcher test passed a poll-indexed replay to a retrace-indexed input option and exited during setup, before gameplay. The successful menu run used ordinary Play.
+
+## Proposed original-game bug setting, November 27
+
+The owner requested one **Fix original game bugs** setting, enabled by default,
+that lets players restore original behavior for the selected ROM. This is a
+plan based on Git history and the current develop checkout. The issue is open.
+
+| Fix | History and proposed scope |
+| --- | --- |
+| Flight music | `279fce1` included three US departure candidates. `54a8b54` removed outbound Walkway after the hardware recheck. The [current regional implementation](../../../include/jfg/runtime/flight_transition_music.hpp) retains Sekhmet and Goldwood Lodge for USA only. Compare each route's original scene data and handoff with PAL/JP. For Walkway, use the verified regional cue as the target and keep the US correction optional. Gate next-scene prediction and loaded-header selection together. Off uses the selected ROM for all three routes. Verify each Vela departure independently before counting it as a confirmed native bug. |
+| Camera angle steps | `d98d7fc` interpolated the four angle bits discarded by the original sine-table lookup. The current dispatch enables this for interpolated presentation or Enhanced Shadows. Give the setting control of the result at the existing view and inverse-view matrix builders, including the native fast and generated paths. The proposal extends On to Original FPS with Original Shadows, which requires qualification. Off should reproduce native camera matrices even at 120 FPS with Enhanced Shadows. [Camera evidence](cutscene-camera-cadence.md) |
+| Tawfret chief's yellow square | `e659aa0` suppresses the identified `AnimCamera` only while drawing it. Off bypasses that draw scope so the camera helper can appear again. The separate recomp camera-cut fix in `cf0f5e2` applies in both modes. [Hardware and draw evidence](tawfret-chief-camera-and-square.md) |
+| Pickups visible through vines | `279fce1` added an extra depth pass for fully opaque texels of qualifying blended level geometry. Gate that pass and its material-range collection. Off reproduces the original draw order. The room 236 reference is the original US ROM in EmuHawk/Angrylion. [Material and GPU comparisons](vine-gem-occlusion.md) |
+
+The fifth requested fix is for the stationary boosters during Juno's post-rescue
+SS Anubis departure. On should attach them to the moving ship and Off should
+reproduce the original separation. The earlier high-refresh engine-cone change
+has separate coverage. [Booster history and validation plan](ship-boosters-stay-in-place.md).
+
+Use one optional profile field, defaulting to On for new and existing profiles.
+Expose it under Enhancements in desktop and in-game settings and pass the same
+value to guest execution and the renderer. Apply visual changes between frames.
+Use a consistent choice throughout a flight transition so a menu change cannot
+restart a theme midway through a shot.
+
+Acceptance pairs the same scene and save in both modes. Compare the Walkway
+exit with inbound Walkway and Water Ruin controls, check normal and skipped
+handoffs, and listen to the pre-master audio for theme continuity and engine
+effects. Check both Vela routes separately. Compare the original camera matrices
+and smooth turns, the chief's three shots and cuts, and room 236 with gems
+behind solid foliage, in front, and behind transparent edges. Repeat the
+relevant checks across USA/PAL/JP, Original and high FPS, and both shadow modes.
+Test fresh and upgraded profiles, persisted Off, desktop Apply/Cancel, and the
+in-game setting. No new build, replay or listening result is part of this review.
+
+## November 9 disposition before implementation
+
+On November 8 the owner deferred #45 to a **separate update for original-game bugs**,
+using a different approach. On November 9 the owner clarified that this is an
+original regional difference and that a bug in the USA release is the suspected
+explanation. The November 27 proposal above records the requested setting.
 This is a documented future correction, not a current manual-test blocker or a
 completed fix. See the [native bug catalog](../../original-game/bugs.md#n64-003-missing-flight-transition-music-on-ntsc-45).
 
 The owner corrected the earlier request to add music after rechecking **leaving Walkway on physical
 NTSC N64 hardware**: this departure has no flight music in the original. The earlier cutscene was
 misidentified. The same departure has music in the owner's original PAL ROM session in EmuHawk.
-PAL hardware and Japanese music behavior remain untested. The regional code/asset cause is unknown.
+On November 9 the owner also reported music present in JP; the JP test setup was
+not supplied. PAL hardware remains unverified. The regional code/asset cause is unknown.
+
+The [approved regional note](https://github.com/TK22-26/JetForceGemini-Recomp/issues/45#issuecomment-6734632114)
+was posted on November 9 and the issue was verified open. This records the owner's
+updated observation, not a new automated or hardware test. The suspected USA bug
+remains distinct from the observed difference between versions.
 
 The unsupported Walkway descriptor (scene 15, group 1, asset 15) is removed from the shared override
 list in [flight_transition_music.hpp](../../../include/jfg/runtime/flight_transition_music.hpp).

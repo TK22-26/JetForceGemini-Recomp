@@ -1,4 +1,5 @@
 #include "jfg/boot/original_timing_fast.h"
+#include "../../src/boot/rcp/register_fetches.hpp"
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -11,7 +12,51 @@ extern "C" { JfgOriginalTimingFast* jfg_original_timing_state = nullptr; }
 static unsigned fallbacks=0;
 extern "C" void jfg_phase9_execution_probe_predecoded(unsigned,unsigned,unsigned,void*) { ++fallbacks; }
 static void check(bool okay,const char* reason) { if(!okay){std::cerr<<reason<<'\n';std::exit(1);} }
+static void compare_register_fetches() {
+  std::array<uint8_t, 1024> ram{};
+  const uint32_t table=0x80000080, base=0x80000100;
+  memcpy(ram.data()+32,&table,4);
+  memcpy(ram.data()+132,&base,4);
+  const std::array<uint8_t,2> slots={0,1};
+  for (unsigned n=4;n<=8;++n) for (unsigned half=0;half<2;++half) {
+    for (const unsigned pc : {0x80000100U, 0x00100000U}) for (bool warm : {false,true}) {
+      std::array<JfgTimingCacheLine,512> a{},b{};
+      std::array<JfgRdramBankTraffic,8> ab{},bb{};
+      std::array<uint64_t,12> ac{},bc{};
+      uint64_t rev=1, count_a=10, count_b=10;
+      recomp_context cpu{};
+      JfgOriginalTimingFast x{};
+      x.rdram=ram.data();x.timing_rdram_size=unsigned(ram.size());x.timing_slot_count=2;
+      x.timing_valid_slots=slots.data();x.timing_record_size=4;x.timing_table_pointer=32;
+      x.rdram_banks=ab.data();x.cache_counters=ac.data();x.instruction_cache=a.data();
+      x.io_revision=&rev;x.io_guest_count=&count_a;x.execution_fast_revision=rev;
+      x.cpu_count=10;x.execution_fast_deadline=1000;x.diagnostic_cpu_half_tick=half;
+      x.execution_fast_profile_ready=x.play_mode=x.guest_previous_branch=true;
+      if(warm)jfg_clock_fetch(&x,pc);
+      b=a;bb=ab;bc=ac;
+      auto y=x;y.rdram_banks=bb.data();y.cache_counters=bc.data();y.instruction_cache=b.data();y.io_guest_count=&count_b;
+      jfg_original_timing_state=&y;
+      for(unsigned i=0;i<n;++i)jfg_original_timing_step(0,pc+4*i,0x24210001U,&cpu);
+      check(jfg::boot::account_register_fetches(x,cpu,pc,n,0x24210001U),"qualified fetch span rejected");
+      check(!memcmp(a.data(),b.data(),sizeof(a))&&!memcmp(ab.data(),bb.data(),sizeof(ab))&&ac==bc,"fetch cache, bank, or counters differ");
+      check(x.cpu_count==y.cpu_count && count_a==count_b && x.diagnostic_cpu_half_tick==y.diagnostic_cpu_half_tick &&
+            x.execution_fast_hits==y.execution_fast_hits && x.observed_guest_instructions==y.observed_guest_instructions &&
+            x.guest_last_pc==y.guest_last_pc && x.guest_last_word==y.guest_last_word &&
+            x.guest_previous_delay==y.guest_previous_delay && x.guest_previous_branch==y.guest_previous_branch,"fetch timing differs");
+      const auto saved=ac;
+      x.execution_fast_deadline=x.cpu_count+1;
+      check(!jfg::boot::account_register_fetches(x,cpu,pc,n,0) && saved==ac,"span crossed a device deadline");
+      x.execution_fast_deadline=1000;
+      check(!jfg::boot::account_register_fetches(x,cpu,pc+28,n,0) && saved==ac,"span crossed a cache line");
+      check(!jfg::boot::account_register_fetches(x,cpu,0x00200000,n,0) && saved==ac,"span accepted absent overlay");
+      cpu.status_reg=0x401;x.execution_fast_pending=0x400;
+      check(!jfg::boot::account_register_fetches(x,cpu,pc,n,0) && saved==ac,"span crossed pending interrupt");
+    }
+  }
+  jfg_original_timing_state=nullptr;
+}
 int main() {
+ compare_register_fetches();
  std::vector<uint8_t> ram(4U*1024U*1024U);
  uint32_t table=0x80010000;memcpy(ram.data()+0xfeaa0,&table,4);
  for(unsigned slot=1;slot<158;++slot){uint32_t base=0x80020000+slot*0x4000;memcpy(ram.data()+0x10000+slot*32,&base,4);}
@@ -23,6 +68,19 @@ int main() {
  fast.timing_rdram_size=static_cast<uint32_t>(ram.size());fast.timing_table_pointer=0xfeaa0U;
  fast.timing_slot_count=static_cast<uint32_t>(valid_slots.size());fast.timing_record_size=32U;
  fast.timing_valid_slots=valid_slots.data();ordinary::cache_address_state=&fast;
+ {
+  JfgOriginalTimingFast sample{};std::array<JfgTimingCacheLine,512> ins{},data{};
+  std::array<uint64_t,12> counters{};std::array<JfgRdramBankTraffic,8> banks{};
+  sample.instruction_cache=ins.data();sample.data_cache=data.data();
+  sample.cache_counters=counters.data();sample.timing_rdram_size=0x800000;sample.rdram_banks=banks.data();
+  jfg_clock_fetch(&sample,0x80001234);jfg_clock_fetch(&sample,0x80001234);
+  jfg_clock_data(&sample,0x80100040,1);jfg_clock_data(&sample,0x80200040,0);
+  jfg_clock_data(&sample,0xa0300040,0);jfg_clock_data(&sample,0xa0400040,1);
+  jfg_clock_data(&sample,0xa4400000,0);jfg_clock_data(&sample,0xb0000000,1);
+  if(banks[0].instruction_fill!=1 || banks[1].data_fill!=1 || banks[1].writeback!=1 ||
+     banks[2].data_fill!=1 || banks[3].uncached_read!=1 || banks[4].uncached_write!=1 ||
+     banks[0].uncached_read || banks[0].uncached_write) return 1;
+ }
  // A second regional table and deliberately wrong legacy table must resolve
  // through the explicit binding in both implementations.
  for(unsigned pointer: {0x100U,0x200U,0x300U}) {

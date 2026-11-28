@@ -440,6 +440,7 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception) {
                                        std::string_view operation,
                                        std::uint32_t guest_target) {
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+  finish_controller_record(state);
   if (state.input_record.is_open())
     state.input_record.flush();
   if (state.native_clock_sample_output.is_open())
@@ -495,6 +496,7 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception) {
   state.host_audio.finish_capture();
   state.timing_trace.finish();
   state.input_record.finish();
+  state.flight_trace.finish();
   state.gameplay_trace.finish();
 #endif
   state.guest_clock_trace.finish();
@@ -548,7 +550,7 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception) {
     const auto record=jfg::boot::original_os_probe_json(observation);
     if(record.empty())fail_closed_dispatch(state,"guest-probe","invalid-observation",0U);
     std::fputs(record.c_str(),stdout);
-    std::fflush(stdout); jfg::frame_diagnostic_state().finish(); jfg::finish_interpolation_trace(); jfg::finish_blur_source_audit(); state.host_audio.finish_capture(); state.timing_trace.finish(); state.guest_clock_trace.finish(); state.input_record.finish(); state.gameplay_trace.finish(); state.snapshot_writer.finish(); state.movement_trace.finish(); state.jump_trace.finish(); stop_pc_rumble(state); std::_Exit(0);
+    std::fflush(stdout); jfg::frame_diagnostic_state().finish(); jfg::finish_interpolation_trace(); jfg::finish_blur_source_audit(); state.host_audio.finish_capture(); state.timing_trace.finish(); state.guest_clock_trace.finish(); state.input_record.finish(); state.flight_trace.finish(); state.gameplay_trace.finish(); state.snapshot_writer.finish(); state.movement_trace.finish(); state.jump_trace.finish(); stop_pc_rumble(state); std::_Exit(0);
   }
   const auto &event_counts = state.journal.observed_counts;
   std::string overlay_sequence;
@@ -1108,6 +1110,7 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception) {
   state.host_audio.finish_capture();
   state.timing_trace.finish();
   state.input_record.finish();
+  state.flight_trace.finish();
   state.gameplay_trace.finish();
 #endif
   state.guest_clock_trace.finish();
@@ -1121,11 +1124,14 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception) {
 
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 [[noreturn]] void play_exit(State &state) {
+  finish_controller_record(state);
   jfg::support_event("native=closed");
   if (state.mmio_trace == nullptr ||
       state.mmio_trace->unsupported_accesses != 0U) {
     fail_closed_dispatch(state, "play", "invalid-clean-exit", 0U);
   }
+  if (state.host_audio.has_clocked_device())
+    state.host_audio.frontend_pause(true);
   if (!service_host_audio(state, false))
     fail_closed_dispatch(state, "audio", "host-device-final", 0U);
   if (!persist_controller_pak(state))
@@ -1143,6 +1149,12 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception) {
                        << state.audio_device_overruns << '\t'
                        << state.timing_game_updates << '\t'
                        << state.controller_samples << '\n';
+  if (state.timing_trace.is_open() && state.host_audio.has_clocked_device()) {
+    const auto& audio = state.host_audio.playback_statistics();
+    state.timing_trace << "audio-playout\t" << state.vi_retraces << '\t'
+                       << audio.delivered << '\t' << audio.missing << '\t'
+                       << audio.stretched << '\n';
+  }
   const unsigned front_mode = state.rdram[(game_data("globals.frontendMode")&0x1FFFFFFFU) ^ 3U];
   std::fprintf(
       stdout,
@@ -1202,6 +1214,7 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception) {
   state.host_audio.finish_capture();
   state.timing_trace.finish();
   state.input_record.finish();
+  state.flight_trace.finish();
   state.gameplay_trace.finish();
 #endif
   state.guest_clock_trace.finish();

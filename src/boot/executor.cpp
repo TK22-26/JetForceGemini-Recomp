@@ -252,6 +252,11 @@ void BatonExecutor::participant_main(const int id, Body body) {
         body(*this, id);
     } catch (const ExecutorShutdown&) {
         // Cooperative cancellation during shutdown; fall through to hand back.
+    } catch (...) {
+        // Escaping the thread function would call std::terminate (an
+        // anonymous 0xc0000409). Hand the exception to resume() instead.
+        std::unique_lock<std::mutex> lock(mutex_);
+        participants_[static_cast<std::size_t>(id)].error = std::current_exception();
     }
     {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -267,7 +272,13 @@ bool BatonExecutor::resume(const int id) {
     hand_off(id);
     wait_until_holder(kSchedulerParticipant);
     std::unique_lock<std::mutex> lock(mutex_);
-    return participants_[static_cast<std::size_t>(id)].finished;
+    auto& participant = participants_[static_cast<std::size_t>(id)];
+    if (participant.error) {
+        auto error = std::exchange(participant.error, {});
+        lock.unlock();
+        std::rethrow_exception(error);
+    }
+    return participant.finished;
 }
 
 void BatonExecutor::yield_to_scheduler() {
@@ -334,7 +345,10 @@ void BatonExecutor::shutdown() {
             }
         }
         if (!finished) {
-            (void)resume(static_cast<int>(index));
+            // Match the fiber backend: an unwinding body's own exception has
+            // been captured; shutdown still joins every stack.
+            try { (void)resume(static_cast<int>(index)); }
+            catch (...) {}
         }
     }
     for (Participant& participant : participants_) {

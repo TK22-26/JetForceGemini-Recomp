@@ -1,6 +1,6 @@
 # AUDIO-002: Frequent audible interruptions in optimized high-refresh preview
 
-Status: **native playback remedy delivered and bounded tests pass; occasional long-stall underrun observed; owner listening acceptance pending** (2026-10-16 UTC).
+Status: **Local NTSC-U device-clock fix verified in six muted Play sessions. Owner listening and release qualification are pending.** The October preview and its long-stall control are documented below.
 Severity: high; interruptions occur during ordinary walking as well as combat.
 
 The owner reports substantially more stable gameplay and no noticeable FPS drops
@@ -137,3 +137,62 @@ The owner reports no perceptible gameplay slowdown, with choppiness and audible 
 
 ### Unlimited stress limit during reticle qualification (2026-10-16)
 The candidate native-clock Unlimited probe reached about 1,007 output FPS but only about 23 scene updates/s in the measured late window, with 265 audio underruns overall. This failed the qualification gate; it is not counted as a clean pass. The installed pre-reticle runtime comparison (pistol Aim, same recorded inputs/profile) reports 281 underruns; its measurements are preserved in shuriken-reticle-20261016/unlimited-installed-control. This comparison uses the native-clock probe, not normal live playback-demand audio, and different reticle drawing prevents an exact cost comparison. The 120/360 reticle tests remain separate, with zero measured underruns and two-VI updates. Unlimited pacing remains open; do not present high output FPS as proof of healthy simulation/audio.
+
+### November 20 Swamp regression on the NTSC-U device-clock build
+
+The owner reported lag and frequent audio underruns while shooting the three Swamp drones. The manual recording registered 40 underruns in 119.4 seconds. A repeat of the owner input at 120 FPS registered 224 in 102.3 seconds, and Original mode registered 74 in 74.3 seconds. The investigation is open. Both producer throughput and host device delivery require measurement against the same input. [Build and captures](github-flying-enemy-speed.md)
+
+### Source delivery during the Swamp load
+
+An instrumented repeat at 120 FPS recorded 167 underruns in 86.61 seconds. In
+the drone interval, the game sometimes supplied only 0.60 seconds of PCM per
+second of device time. During level loading it sent about 33 ms of audio per
+packet with gaps of 130 to 155 ms. That interval had no graphics submissions.
+The old device queue drained while the game was busy. Adjusting tempo only when
+the game queued a packet reduced the replay to 11 underruns.
+
+A continuously serviced SDL callback eliminated those gaps in three Swamp
+replays and two independent checkpoint runs. A heavier loading run then produced
+a 1,411-frame deficit (64.1 ms). Its packet gaps reached 204 ms. The initial
+callback had a minimum playback speed above the observed production rate. The
+revised callback allows a lower rate as the remaining source reserve falls.
+Playing the recorded arrival sequence against it supplied every frame. A
+regression at 18% of normal production failed on the previous implementation
+and passed with the revision. The automated device still counts every missing
+frame if a finite source runs out.
+
+The raw input to the output stage matched all 1,918 original DMA packets
+byte-for-byte on paired 120 FPS Swamp replays. Synthetic stereo tests check
+unchanged output when source keeps pace, pitch and phase under load, exact
+missing-frame and episode counts, and recovery. The tests use the real
+processing path with volume applied last. [Playback behavior](../runtime/native-audio-playback.md)
+
+## Local device-clock qualification
+
+The local NTSC-U playtest delivered 17,560,064 stereo frames across six normal
+Play sessions, equivalent to 13.3 minutes of device output. The callback
+counted zero missing frames. The compact exit trace and optional PCM sidecar
+agreed on every captured run, including level loading and return to gameplay.
+
+| Recording | Source DMA packets | Device frames delivered | Missing frames | Underruns | Overruns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Swamp, 120 FPS, source PCM capture | 1919 | 1,805,056 | 0 | 0 | 0 |
+| Swamp, Original | 1919 | 1,688,320 | 0 | 0 | 0 |
+| Bog, 120 FPS | 3246 | 2,601,984 | 0 | 0 | 0 |
+| Goldwood first door, Original | 3014 | 2,434,816 | 0 | 0 | 0 |
+| Swamp, 120 FPS, compact timing and flight logging | 1924 | 1,675,520 | 0 | 0 | 0 |
+| Opening replay, 120 FPS | 8273 | 7,354,368 | 0 | 0 | 0 |
+
+In a separate real-device replay of the captured loading window, the older
+callback missed 2,664 frames and the final
+build missed 0. After the harness
+deliberately stopped sending audio, the final implementation counted
+51,643 genuinely missing frames.
+It independently checked each device request against the frames supplied.
+
+The paired 120 FPS Swamp capture matched 1,918
+consecutive pre-volume source packets from the control exactly. The five timing
+and three audio Release targets passed. The automated sessions used private
+muted profiles. Listening quality during extreme tempo changes, real-time
+gameplay parity and public release qualification remain open.
+[Measurements and build identity](../../evidence/physical-rcp-workloads-20261119.json)

@@ -576,7 +576,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
       const auto id=node->GetId();demand(std::find(seenIds.begin(),seenIds.end(),id)==seenIds.end(),("unique RmlUi element ID "+id).c_str());
       seenIds.push_back(id);
     }
-    // The v1.1 home flow must survive integration with the controls editor.
+    // The regional home flow must survive integration with the controls editor.
     // No ROM is opened here: the helper separately verifies/imports it.
     FrontendUiShutdown();ready=false;
     const auto homeProfile=home/"home-profile";fs::create_directories(homeProfile);
@@ -584,13 +584,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     FrontendUiState homeState;
     for(int i=0;i<3;++i)FrontendUiFrame(homeState);
     demand(element("rom-card")->IsVisible(true),"first run shows ROM import card");
-    homeState.rom=(homeProfile/"roms/jfg-us.z64").wstring();
+    std::ofstream(homeProfile/"frontend-rom-library.tsv",std::ios::binary)
+      <<"jfg-rom-library-1\nus\nus\tverified\tC:/fixture/jfg-us.z64\npal\tempty\t\njpn\tempty\t\n";
+    homeState.rom=(homeProfile/"roms/jfg-us.z64").wstring();homeState.runtime=L"C:/fixture/game.exe";
+    surface->ui.libraryPoll=0;for(int i=0;i<3;++i)FrontendUiFrame(homeState);
+    demand(element("rom-card")->IsVisible(true),"regional library remains available after import");
+    demand(element("action-region-us")->IsClassSet("loaded")&&!element("action-play")->HasAttribute("disabled"),"verified regional selection enables Play");
+    std::ofstream(homeProfile/"frontend-rom-library.tsv",std::ios::binary)
+      <<"jfg-rom-library-1\nus\nus\tempty\t\npal\tempty\t\njpn\tempty\t\n";
+    homeState.rom.clear();homeState.runtime.clear();surface->ui.libraryPoll=0;
     for(int i=0;i<3;++i)FrontendUiFrame(homeState);
-    demand(!element("rom-card")->IsVisible(true),"imported ROM removes card from home");
-    demand(surface->ui.doc->IsClassSet("rom-imported"),"home recognizes imported profile");
-    homeState.rom.clear();
-    for(int i=0;i<3;++i)FrontendUiFrame(homeState);
-    demand(element("rom-card")->IsVisible(true),"missing ROM restores import entry");
+    demand(element("rom-card")->IsVisible(true)&&element("action-play")->HasAttribute("disabled"),"missing ROM retains import entry and disables Play");
     FrontendUiShutdown();ready=false;
     }
     RECT modsFrame{0,0,1280,920};AdjustWindowRectExForDpi(&modsFrame,WS_OVERLAPPEDWINDOW,FALSE,WS_EX_TOOLWINDOW,GetDpiForWindow(window));

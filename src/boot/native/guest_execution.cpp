@@ -2,13 +2,195 @@
 #include "gameplay_scopes.hpp"
 #include "jfg/boot/native_cutscene_inflate.hpp"
 #include "jfg/renderer/keyboard_presentation.hpp"
+#include "jfg/renderer/enhanced_lighting.hpp"
+#include "jfg/renderer/hidden_ship_thrusters.hpp"
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+#include "../rcp/cached_instructions.hpp"
+#include "../rcp/cached_integer_loop.hpp"
+#if defined(JFG_CAMERA_PROBE_ENABLED)
+extern "C" int jfg_camera_probe(std::uint8_t*, std::size_t, recomp_context*, int);
+#endif
 #if defined(JFG_NATIVE_CUTSCENE_POOL_ENABLED)
 #include "cutscene_pool_query.hpp"
 extern "C" recomp_func_t* jfg_cutscene_pool_variant(unsigned target);
 #endif
+#endif
 namespace jfg::boot::native::detail {
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 #include "../flying_motion.inl"
+#include "flight_timing.hpp"
+
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+static void trace_rsp_bus(State& state, const MmioTrace& mmio, bool at_interrupt) {
+  if (!state.scene_trace_enabled) return;
+  const auto scan = mmio.vi_clock.scanout_at(state.cpu_count);
+  const auto* cache = state.cache_counters;
+  if (!scan || !cache) return;
+  // Join starts and delivered SP interrupts by launch Count. The final four
+  // cumulative counters are I-cache misses, D-cache misses, writebacks, and
+  // all uncached accesses (including MMIO). Deltas exclude intervening audio
+  // when each graphics segment is paired with its own interrupt.
+  state.flight_trace.event("scene-rsp-bus", {state.rsp_launch_count, state.cpu_count,
+      state.guest_active_rsp_type, static_cast<unsigned>(at_interrupt), scan->control,
+      scan->origin, scan->width, scan->x_scale, scan->y_scale, scan->horizontal_window,
+      scan->vertical_window, scan->visible_line_starts, cache[2], cache[6], cache[7], cache[8]});
+}
+
+static RdramTraffic read_rdram_traffic(const State& state, const ViDeviceClock::Scanout& scan) {
+  const auto* cache = state.cache_counters;
+  RdramTraffic result{scan.source_read_beats, cache[2], cache[6], cache[7]};
+  result.detailed = state.rdram_banks != nullptr;
+  if (result.detailed) {
+    for (unsigned bank = 0; bank < result.banks.size(); ++bank) {
+      const auto& c = state.rdram_banks[bank];
+      // One 32-byte instruction refill, one 16-byte data refill or dirty
+      // eviction, or one uncached operation. The short-burst estimate uses
+      // the measured additional 64-bit transfer time relative to setup.
+      result.banks[bank].read = 1198 * c.instruction_fill + 1066 * c.data_fill + 1000 * c.uncached_read;
+      result.banks[bank].write = 1126 * c.writeback + 1000 * c.uncached_write;
+    }
+  }
+  return result;
+}
+
+static void trace_rdram_banks(State& state, std::uint32_t tick, const RdramTraffic& traffic) {
+  if (!state.trace_this_rsp_bus || !traffic.detailed) return;
+  std::array<std::uint64_t, 18> values{state.rsp_launch_count, tick};
+  for (unsigned bank = 0; bank < traffic.banks.size(); ++bank) {
+    values[2 + 2 * bank] = traffic.banks[bank].read;
+    values[3 + 2 * bank] = traffic.banks[bank].write;
+  }
+  state.flight_trace.event("scene-memory-banks", values);
+}
+
+static void start_original_rsp(State& state, MmioTrace& mmio, std::uint32_t pc) {
+  trace_rsp_bus(state, mmio, false);
+  const bool graphics = state.guest_active_rsp_type == 1;
+  auto image = std::as_bytes(std::span(state.rdram, kRdramSize));
+  std::span<const std::byte> resume_data;
+  std::shared_ptr<const std::vector<std::byte>> immutable_ram;
+  std::uint32_t offset = 0;
+  if (graphics && state.suspended_rsp_memory) {
+    immutable_ram = state.suspended_rsp_memory;
+    image = *immutable_ram;
+    std::uint32_t length = 0;
+    std::memcpy(&offset, mmio.sp_dma.memory().data() + 0xff8U, 4);
+    std::memcpy(&length, mmio.sp_dma.memory().data() + 0xffcU, 4);
+    offset &= 0x7fffffU;
+    if (!length || length > 4096 || offset > kRdramSize - length ||
+        offset > image.size() || length > image.size() - offset)
+      fail_closed_dispatch(state, "guest-rsp", "invalid-yield-area", pc);
+    resume_data = std::as_bytes(std::span(state.rdram + offset, length));
+  } else if (graphics) {
+    if (state.pending_graphics_tasks.size() != 1 || !state.pending_graphics_tasks.front().rdram ||
+        state.pending_graphics_tasks.front().rdram->size() < kRdramSize)
+      fail_closed_dispatch(state, "guest-rsp", "missing-launch-snapshot", pc);
+    immutable_ram = state.pending_graphics_tasks.front().rdram;
+    image = *immutable_ram;
+  }
+  if (!state.original_rsp_clock) state.original_rsp_clock = std::make_unique<OriginalRspClock>();
+  const auto idle = state.display_count ? count_to_rsp(state.rsp_launch_count - *state.display_count) : 0;
+  std::shared_ptr<RdramBusClock> bus;
+  state.trace_this_rsp_bus = false;
+  if (state.rdram_trace_enabled && graphics) {
+    NativeGameMemory ram({state.rdram, kRdramSize});
+    if (game_view(ram).u8(game_data_ref("globals.frontendMode")) == 16U)
+      state.trace_this_rsp_bus = (++state.memory_trace_launches % 64U) == 1U;
+  }
+  // Without the contention lockstep the device worker runs ahead without CPU
+  // bus samples, as on the host clock; its timing stays input-deterministic.
+  if (!state.diagnostic_host_clock && state.cache_counters && state.rdram_contention_lockstep) {
+    const auto scan = state.rsp_scanout.observe(mmio.vi_clock, state.cpu_count,
+        state.cpu_count + rsp_to_count(JFG_RDRAM_FIRST_WINDOW));
+    if (scan) {
+      const auto first = read_rdram_traffic(state, scan->current);
+      const auto projected = scan->next_beats;
+      bus = std::make_shared<RdramBusClock>(first, projected);
+      trace_rdram_banks(state, 0, first);
+      if (state.trace_this_rsp_bus) state.flight_trace.event("scene-memory-window", {
+          state.rsp_launch_count, 0, first.video_beats, first.instruction_refills,
+          first.data_refills, first.dirty_writebacks, projected});
+    }
+  }
+  state.original_rsp_clock->start(mmio.sp_dma.memory().first<8192>(), image, mmio.sp_dma.pc(),
+      mmio.sp_status.read() & ~0x80U, state.display_count ? &state.physical_display : nullptr,
+      static_cast<std::uint32_t>((std::min)(std::uint64_t{UINT32_MAX}, idle)), graphics, offset, resume_data,
+      state.display_count ? state.physical_raster : nullptr, std::move(bus), std::move(immutable_ram), state.scene_trace_enabled);
+  if (graphics) state.suspended_rsp_memory.reset();
+  state.rsp_host_wait_us = 0;
+  state.rsp_result_ready = false;
+  mmio.sp_deadline = state.rsp_launch_count;
+}
+
+static void advance_original_rsp(State& state, MmioTrace& mmio, std::uint32_t pc) {
+  if (state.rsp_result_ready || !state.guest_active_rsp_task || !mmio.sp_deadline ||
+      state.cpu_count < *mmio.sp_deadline) return;
+  const auto elapsed = count_to_rsp(state.cpu_count - state.rsp_launch_count);
+  const auto began = state.scene_trace_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  const auto tick = static_cast<std::uint32_t>((std::min)(std::uint64_t{UINT32_MAX}, elapsed));
+  auto* bus = state.original_rsp_clock->bus();
+  if (bus && bus->needs_sample(tick)) {
+    const auto end_tick = jfg_rdram_window_start(jfg_rdram_window_index(tick) + 1);
+    const auto scan = state.rsp_scanout.observe(mmio.vi_clock, state.cpu_count,
+        state.rsp_launch_count + rsp_to_count(end_tick));
+    if (!scan) fail_closed_dispatch(state, "guest-rsp", "invalid-memory-clock-observation", pc);
+    const auto traffic = read_rdram_traffic(state, scan->current);
+    bus->observe(tick, traffic, scan->next_beats);
+    trace_rdram_banks(state, tick, traffic);
+    if (state.trace_this_rsp_bus) state.flight_trace.event("scene-memory-window", {
+        state.rsp_launch_count, tick, traffic.video_beats, traffic.instruction_refills,
+        traffic.data_refills, traffic.dirty_writebacks});
+
+  }
+  const auto progress = state.original_rsp_clock->advance(tick, state.rsp_measurement);
+  if (state.scene_trace_enabled) state.rsp_host_wait_us += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now() - began).count());
+  if (!progress.ok) fail_closed_dispatch(state, "guest-rsp", "original-microcode-timing-failed", pc);
+  mmio.sp_deadline = state.rsp_launch_count + rsp_to_count(progress.cycles);
+  if (state.guest_active_rsp_type == 1 && progress.sync && !state.graphics_dp_delivered) {
+    const auto completion = state.rsp_launch_count + rsp_to_count(progress.sync);
+    if (state.scene_trace_enabled && !mmio.dp_deadline) {
+      const auto observed = std::chrono::steady_clock::now().time_since_epoch();
+      state.flight_trace.event("scene-display-lead", {state.vi_retraces, state.rsp_launch_count,
+          state.cpu_count, completion, mmio.vi_next, state.pending_graphics_tasks.size(),
+          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(observed).count())});
+    }
+    mmio.dp_deadline = completion;
+  }
+  state.rsp_result_ready = progress.complete;
+  // The JFG scheduler associates one display completion with one submitted
+  // graphics task. Preserve evidence if a new stream breaks this contract.
+  if (progress.complete && state.rsp_measurement.full_sync_commands > 1)
+    fail_closed_dispatch(state, "guest-rsp", "multiple-display-syncs-in-one-task", pc);
+  if (progress.complete && state.guest_active_rsp_type == 1 && state.flight_trace &&
+      (state.vi_retraces % 60U) == 0U && mmio.direct_sp_access)
+    state.flight_trace.event("rsp-register-access", {state.vi_retraces, mmio.direct_sp_reads, mmio.direct_sp_writes,
+        mmio.direct_mi_mask_reads,mmio.direct_mi_mask_writes});
+  if (state.scene_trace_enabled && progress.complete) {
+    const auto thread_id = GetCurrentThreadId();
+    auto& participants = state.rsp_host_thread_ids;
+    if (std::find(participants.begin(), participants.end(), thread_id) == participants.end()) {
+      // The guest scheduler can give a different host thread the CPU baton.
+      participants.push_back(thread_id);
+      state.flight_trace.event("scene-rsp-threads", {thread_id,
+          GetThreadId(state.original_rsp_clock->worker_handle())});
+    }
+    if (state.guest_active_rsp_type == 1U && (state.vi_retraces & 63U) == 0U &&
+        state.native_span_commits != 0U)
+      state.flight_trace.event("scene-register-spans", {state.vi_retraces,
+          state.native_span_commits, state.native_span_instructions});
+    const auto& m = state.rsp_measurement;
+    state.flight_trace.event("scene-rsp-worker", {state.vi_retraces, state.rsp_launch_count,
+        state.guest_active_rsp_type, progress.host_us, progress.bus_wait_ns, progress.bus_waits});
+    state.flight_trace.event("scene-original-rsp", {state.vi_retraces, state.rsp_launch_count,
+        state.guest_active_rsp_type, state.rsp_yield_requested, m.break_cycles, m.full_sync_cycles,
+        m.signals, m.transfer_words, m.read_words, m.written_words, progress.host_us, m.pixels,
+        m.spans, m.texture_bytes, m.dma_cycles, state.rsp_host_wait_us, m.reused_cycles, m.full_sync_commands,
+        m.current_reads, m.status_reads, m.raster_cycles});
+  }
+}
+
+#endif
 #endif
 extern "C" {
 #include "jfg/boot/original_timing_cache.h"
@@ -231,6 +413,164 @@ void advance_legacy_vi_clock(State &state, const std::uint32_t target) {
   trace_guest_clock(state, "vi-deadline", target);
 }
 
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+static void submit_completed_video(State& state, std::uint32_t target,
+                                   std::uint32_t selected_vi_framebuffer, bool device_field = false) {
+  // Import only the current VI consumer range; the shell tracks those
+  // bytes so a later same-value CPU edit cannot leave stale private RAM.
+  write_private_progress(state, "graphics-present-begin");
+  const auto present_start = std::chrono::steady_clock::now();
+  bool transition_capture=false;
+  if(state.diagnostic_cutscene_capture && !state.rdram_capture_path.empty()) {
+    const NativeGameMemory ram({state.rdram,kRdramSize});
+    const auto level=game_view(ram).u32(game_data_ref("globals.currentLevel"));
+    if(level==341U)state.cutscene_capture_armed=true;
+    const bool departing=level==341U && game_view(ram).u8(game_data_ref("globals.transitionCountdown"))!=0;
+    if((level==127U || departing) && state.cutscene_capture_armed && !state.cutscene_capture_started) {
+      state.cutscene_capture_started=true;state.cutscene_capture_until_vi=state.vi_retraces+180U;
+      state.gameplay_trace.event("cinematic-image-window",{state.vi_retraces,level,64U});
+    }
+    transition_capture=state.cutscene_capture_started && (level==341U || level==127U) &&
+      state.vi_retraces<=state.cutscene_capture_until_vi && state.cutscene_capture.size()<64U;
+  }
+  const bool capture_frame = transition_capture || (!state.frame_capture_path.empty() &&
+      (state.play_mode
+           ? (state.presented_frames + 1U) % 60U == 0U
+           : state.vi_retraces + 2U >= state.retrace_target));
+  state.last_rt64_error =
+      state.rt64_shell->present(capture_frame,
+          std::as_bytes(std::span(state.rdram,kRdramSize)), device_field,
+          {state.vi_frames, state.last_vi_interrupt_count, hardware_clocks().count_hz});
+  if(transition_capture && state.last_rt64_error==jfg::Rt64ShellError::none) {
+    const auto frame=state.rt64_shell->last_presented_frame();
+    if(frame.valid() && frame.width<=8192U && frame.height<=8192U) {
+      const auto stride=static_cast<unsigned>((frame.width+319U)/320U);
+      State::CutsceneCapture saved;saved.vi=state.vi_retraces;
+      saved.width=static_cast<unsigned>((frame.width+stride-1U)/stride);
+      saved.height=static_cast<unsigned>((frame.height+stride-1U)/stride);
+      saved.rgb.reserve(std::size_t(saved.width)*saved.height*3U);
+      unsigned white=0;
+      for(unsigned y=0;y<frame.height;y+=stride)
+        for(unsigned x=0;x<frame.width;x+=stride) {
+          const auto at=std::size_t(y)*frame.row_pitch_bytes+std::size_t(x)*4U;
+          const auto red=std::to_integer<unsigned char>(frame.bgra8[at+2U]);
+          const auto green=std::to_integer<unsigned char>(frame.bgra8[at+1U]);
+          const auto blue=std::to_integer<unsigned char>(frame.bgra8[at]);
+          saved.rgb.push_back(static_cast<char>(red));saved.rgb.push_back(static_cast<char>(green));
+          saved.rgb.push_back(static_cast<char>(blue));white+=red>=240U&&green>=240U&&blue>=240U;
+        }
+      state.gameplay_trace.event("cinematic-image",{saved.vi,saved.width,saved.height,white});
+      state.cutscene_capture.push_back(std::move(saved));
+    }
+  }
+  const auto present_end = std::chrono::steady_clock::now();
+  const auto present_us = static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          present_end - present_start)
+          .count());
+  state.graphics_present_microseconds += present_us;
+  state.graphics_present_max_us =
+      (std::max)(state.graphics_present_max_us, present_us);
+  std::uint64_t present_interval_us = 0U;
+  if (state.present_time_initialized) {
+    present_interval_us = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            present_end - state.present_time)
+            .count());
+    state.present_interval_max_us =
+        (std::max)(state.present_interval_max_us,
+                   present_interval_us);
+  }
+  state.gameplay_trace.event("present", {state.vi_retraces, state.controller_samples,
+      state.gameplay_trace_updates, present_us, present_interval_us, selected_vi_framebuffer});
+  if(state.gameplay_trace && state.cutscene_trace_until_vi &&
+     state.vi_retraces<=state.cutscene_trace_until_vi) {
+    const NativeGameMemory ram({state.rdram,kRdramSize});
+    state.gameplay_trace.event("cinematic-present-state",{state.vi_retraces,
+      game_view(ram).u32(game_data_ref("globals.currentLevel")),selected_vi_framebuffer,state.graphics_color_image,
+      state.rt64_vi.origin,state.rt64_vi.status,state.rt64_vi.width,
+      state.rt64_vi.horizontal_start,state.rt64_vi.vertical_start,
+      state.rt64_vi.x_scale,state.rt64_vi.y_scale,state.vi_blacked?1U:0U,
+      state.cutscene_prompt.transition?1U:0U});
+  }
+  state.present_time = present_end;
+  state.present_time_initialized = true;
+  if (state.timing_trace) state.timing_trace << "present-qpc\t"
+      << state.vi_frames << '\t' << state.vi_retraces << '\t'
+      << std::chrono::duration_cast<std::chrono::microseconds>(
+             present_end.time_since_epoch()).count() << '\n';
+  if (state.timing_trace) {
+    state.timing_trace << "present\t" << state.vi_frames << '\t'
+                       << state.vi_retraces << '\t' << present_us
+                       << '\t' << present_interval_us << '\t'
+                       << std::hex << selected_vi_framebuffer
+                       << std::dec << '\n';
+  }
+  write_private_progress(state, "graphics-present-end");
+  if (state.last_rt64_error != jfg::Rt64ShellError::none) {
+    std::array<char, 96U> operation{};
+    (void)std::snprintf(
+        operation.data(), operation.size(),
+        "present-%u-%08x-%08x-%08x",
+        static_cast<unsigned>(state.last_rt64_error),
+        state.rt64_vi.origin, state.graphics_color_image,
+        state.rt64_vi.width);
+    fail_closed_dispatch(state, "renderer", operation.data(),
+                         target);
+  }
+  ++state.presented_frames;
+  state.graphics_frame_ready = false;
+}
+
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+// Sample the device-selected display before the guest can recycle its buffer.
+// An unchanged address can contain new CPU-drawn pixels.
+static void present_device_field(State& state, const ViDeviceClock& clock, std::uint32_t target) {
+  if (!state.present_at_device_field || !state.original_rsp_enabled || !state.rt64_shell ||
+      !state.frame_capture_path.empty() || state.diagnostic_cutscene_capture) {
+    state.displayed_field.reset();
+    return;
+  }
+  const auto scan = clock.scanout_at(state.cpu_count);
+  constexpr std::uint32_t pixel_type = 3U;
+  constexpr std::uint32_t interlaced = 1U << 6U;
+  if (!scan || (scan->control & (pixel_type | interlaced)) != 2U || scan->width != 320U) {
+    state.displayed_field.reset();
+    return;
+  }
+
+  auto field = state.rt64_vi;
+  field.status = scan->control;
+  field.origin = scan->origin;
+  field.width = scan->width;
+  field.x_scale = scan->x_scale;
+  field.y_scale = scan->y_scale;
+  field.horizontal_start = scan->horizontal_window;
+  field.vertical_start = scan->vertical_window;
+  // A progressive image is independent of the scan line and interrupt timing.
+  field.current_line = 0;
+  jfg::Rt64FramebufferInfo buffer;
+  if (jfg::inspect_rt64_framebuffer(field, kRdramSize, buffer) != jfg::Rt64ShellError::none ||
+      buffer.height != 240U || !state.rt64_shell->has_color_framebuffer(buffer.address)) {
+    state.displayed_field.reset();
+    return;
+  }
+
+  const auto pixels = std::span(state.rdram + buffer.address, buffer.byte_count());
+  if (state.displayed_field == field && state.displayed_field_pixels.size() == pixels.size() &&
+      std::memcmp(state.displayed_field_pixels.data(), pixels.data(), pixels.size()) == 0) return;
+
+  state.displayed_field = field;
+  state.displayed_field_pixels.assign(pixels.begin(), pixels.end());
+  auto raster = clock;
+  field.current_line = raster.current(state.cpu_count).value_or(0U);
+  const auto saved = std::exchange(state.rt64_vi, field);
+  submit_completed_video(state, target, buffer.address, true);
+  state.rt64_vi = saved;
+}
+#endif
+#endif
+
 // Presentation consumes already completed work. It does not complete a
 // graphics task, advance Count, or deliver a guest interrupt.
 void present_completed_video(State &state, const std::uint32_t target) {
@@ -243,6 +583,7 @@ void present_completed_video(State &state, const std::uint32_t target) {
   }
   if (!service_host_audio(state, true))
     fail_closed_dispatch(state, "audio", "host-device", target);
+  if (state.displayed_field) return;
   const std::uint32_t selected_vi_framebuffer =
       (state.vi_next_framebuffer != 0U
            ? state.vi_next_framebuffer
@@ -269,109 +610,7 @@ void present_completed_video(State &state, const std::uint32_t target) {
           state.rt64_vi.current_line == 0U ? 2U : 0U;
       if (!apply_live_vi_field(state, selected_vi_framebuffer))
         fail_closed_dispatch(state, "renderer", "vi-field", target);
-      // Import only the current VI consumer range; the shell tracks those
-      // bytes so a later same-value CPU edit cannot leave stale private RAM.
-      write_private_progress(state, "graphics-present-begin");
-      const auto present_start = std::chrono::steady_clock::now();
-      bool transition_capture=false;
-      if(state.diagnostic_cutscene_capture && !state.rdram_capture_path.empty()) {
-        const NativeGameMemory ram({state.rdram,kRdramSize});
-        const auto level=game_view(ram).u32(game_data_ref("globals.currentLevel"));
-        if(level==341U)state.cutscene_capture_armed=true;
-        const bool departing=level==341U && game_view(ram).u8(game_data_ref("globals.transitionCountdown"))!=0;
-        if((level==127U || departing) && state.cutscene_capture_armed && !state.cutscene_capture_started) {
-          state.cutscene_capture_started=true;state.cutscene_capture_until_vi=state.vi_retraces+180U;
-          state.gameplay_trace.event("cinematic-image-window",{state.vi_retraces,level,64U});
-        }
-        transition_capture=state.cutscene_capture_started && (level==341U || level==127U) &&
-          state.vi_retraces<=state.cutscene_capture_until_vi && state.cutscene_capture.size()<64U;
-      }
-      const bool capture_frame = transition_capture || (!state.frame_capture_path.empty() &&
-          (state.play_mode
-               ? (state.presented_frames + 1U) % 60U == 0U
-               : state.vi_retraces + 2U >= state.retrace_target));
-      state.last_rt64_error =
-          state.rt64_shell->present(capture_frame,
-              std::as_bytes(std::span(state.rdram,kRdramSize)));
-      if(transition_capture && state.last_rt64_error==jfg::Rt64ShellError::none) {
-        const auto frame=state.rt64_shell->last_presented_frame();
-        if(frame.valid() && frame.width<=8192U && frame.height<=8192U) {
-          const auto stride=static_cast<unsigned>((frame.width+319U)/320U);
-          State::CutsceneCapture saved;saved.vi=state.vi_retraces;
-          saved.width=static_cast<unsigned>((frame.width+stride-1U)/stride);
-          saved.height=static_cast<unsigned>((frame.height+stride-1U)/stride);
-          saved.rgb.reserve(std::size_t(saved.width)*saved.height*3U);
-          unsigned white=0;
-          for(unsigned y=0;y<frame.height;y+=stride)
-            for(unsigned x=0;x<frame.width;x+=stride) {
-              const auto at=std::size_t(y)*frame.row_pitch_bytes+std::size_t(x)*4U;
-              const auto red=std::to_integer<unsigned char>(frame.bgra8[at+2U]);
-              const auto green=std::to_integer<unsigned char>(frame.bgra8[at+1U]);
-              const auto blue=std::to_integer<unsigned char>(frame.bgra8[at]);
-              saved.rgb.push_back(static_cast<char>(red));saved.rgb.push_back(static_cast<char>(green));
-              saved.rgb.push_back(static_cast<char>(blue));white+=red>=240U&&green>=240U&&blue>=240U;
-            }
-          state.gameplay_trace.event("cinematic-image",{saved.vi,saved.width,saved.height,white});
-          state.cutscene_capture.push_back(std::move(saved));
-        }
-      }
-      const auto present_end = std::chrono::steady_clock::now();
-      const auto present_us = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::microseconds>(
-              present_end - present_start)
-              .count());
-      state.graphics_present_microseconds += present_us;
-      state.graphics_present_max_us =
-          (std::max)(state.graphics_present_max_us, present_us);
-      std::uint64_t present_interval_us = 0U;
-      if (state.present_time_initialized) {
-        present_interval_us = static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(
-                present_end - state.present_time)
-                .count());
-        state.present_interval_max_us =
-            (std::max)(state.present_interval_max_us,
-                       present_interval_us);
-      }
-      state.gameplay_trace.event("present", {state.vi_retraces, state.controller_samples,
-          state.gameplay_trace_updates, present_us, present_interval_us, selected_vi_framebuffer});
-      if(state.gameplay_trace && state.cutscene_trace_until_vi &&
-         state.vi_retraces<=state.cutscene_trace_until_vi) {
-        const NativeGameMemory ram({state.rdram,kRdramSize});
-        state.gameplay_trace.event("cinematic-present-state",{state.vi_retraces,
-          game_view(ram).u32(game_data_ref("globals.currentLevel")),selected_vi_framebuffer,state.graphics_color_image,
-          state.rt64_vi.origin,state.rt64_vi.status,state.rt64_vi.width,
-          state.rt64_vi.horizontal_start,state.rt64_vi.vertical_start,
-          state.rt64_vi.x_scale,state.rt64_vi.y_scale,state.vi_blacked?1U:0U,
-          state.cutscene_prompt.transition?1U:0U});
-      }
-      state.present_time = present_end;
-      state.present_time_initialized = true;
-      if (state.timing_trace) state.timing_trace << "present-qpc\t"
-          << state.vi_frames << '\t' << state.vi_retraces << '\t'
-          << std::chrono::duration_cast<std::chrono::microseconds>(
-                 present_end.time_since_epoch()).count() << '\n';
-      if (state.timing_trace) {
-        state.timing_trace << "present\t" << state.vi_frames << '\t'
-                           << state.vi_retraces << '\t' << present_us
-                           << '\t' << present_interval_us << '\t'
-                           << std::hex << selected_vi_framebuffer
-                           << std::dec << '\n';
-      }
-      write_private_progress(state, "graphics-present-end");
-      if (state.last_rt64_error != jfg::Rt64ShellError::none) {
-        std::array<char, 96U> operation{};
-        (void)std::snprintf(
-            operation.data(), operation.size(),
-            "present-%u-%08x-%08x-%08x",
-            static_cast<unsigned>(state.last_rt64_error),
-            state.rt64_vi.origin, state.graphics_color_image,
-            state.rt64_vi.width);
-        fail_closed_dispatch(state, "renderer", operation.data(),
-                             target);
-      }
-      ++state.presented_frames;
-      state.graphics_frame_ready = false;
+      submit_completed_video(state, target, selected_vi_framebuffer);
     }
   }
 #else
@@ -1010,11 +1249,21 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
   const auto target = static_cast<std::uint32_t>(address);
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
   FunctionProfileScope function_profile_scope(state,target,*context);
+  if (target == game_code("game.mainUpdate"))
+    state.original_bug_fixes = jfg::original_bug_fixes_requested.load(std::memory_order_relaxed);
+  if (target == game_code("game.mainChangeLevel")) state.flight_music.active.reset();
   if(target==game_code("game.levelGetTune")) {
     const NativeGameMemory music_ram({state.rdram,kRdramSize});
     const auto level=static_cast<std::uint32_t>(context->r4);
-    if(const auto selected=jfg::flight_transition_next_music(music_ram,level,
-        static_cast<std::uint32_t>(context->r31))) {
+    const auto caller = static_cast<std::uint32_t>(context->r31);
+    if (caller == music_ram.instruction_address("guard.flight.transition_call") + 8U)
+      state.flight_music.predicted.reset();
+    const auto selected = jfg::flight_transition_next_music(music_ram,level,caller);
+    if (selected) {
+      state.flight_music.predicted = jfg::FlightMusicChoice{level,
+          music_ram.global_u16("globals.pendingCutsceneGroup"), state.original_bug_fixes};
+    }
+    if (selected && state.original_bug_fixes) {
       context->r2=*selected;
       state.gameplay_trace.event("flight-music-next",{state.vi_retraces,level,
         game_view(music_ram).u16(game_data_ref("globals.pendingCutsceneGroup")),*selected});
@@ -1025,7 +1274,9 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
     NativeGameMemory music_ram({state.rdram,kRdramSize});
     const auto header=game_view(music_ram).u32(game_data_ref("globals.levelHeader"));
     const auto previous=music_ram.valid(header,0x73U)?music_ram.u8(header+game_member("layout.levelHeader.music")):0U;
-    if(jfg::apply_flight_transition_music_header(music_ram))
+    const bool enabled = state.flight_music.enter(music_ram.global_u32("globals.currentLevel"),
+        music_ram.global_u32("globals.cutsceneGroup"), state.original_bug_fixes);
+    if(jfg::apply_flight_transition_music_header(music_ram,enabled))
       state.gameplay_trace.event("flight-music-correction",{state.vi_retraces,
         game_view(music_ram).u32(game_data_ref("globals.currentLevel")),game_view(music_ram).u32(game_data_ref("globals.cutsceneGroup")),previous,7U});
   }
@@ -1476,14 +1727,48 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
             return result;
           };
           const bool swimming=modern_swimming_view_current(state,state.pc_camera_actor);
+#if defined(JFG_CAMERA_PROBE_ENABLED)
+          bool snapshot_ready = false;
+          bool snapshot_available = section_addresses != nullptr;
+          unsigned snapshot_queries = 0;
+#endif
           clear=jfg::pc_camera_resolve(boom,swimming,from,wanted,
             swimming?resolved:validate_height(wanted,resolved),state.pc_camera_ticks/60.0F,
             [&](jfg::PcOrbitPoint candidate) {
+#if defined(JFG_CAMERA_PROBE_ENABLED)
+              if (snapshot_available) {
+                // Snapshot only an obstructed update. Keep all auxiliary stack
+                // writes and collision scratch globals outside simulation RAM.
+                auto& bytes = state.pc_camera_probe_ram;
+                if (!snapshot_ready) {
+                  bytes.assign(rdram, rdram + kRdramSize);
+                  snapshot_ready = true;
+                }
+                const auto offset = point & 0x1fffffffU; // validated guest stack above
+                std::memcpy(bytes.data() + offset, &candidate.x, sizeof(float));
+                std::memcpy(bytes.data() + offset + 4, &candidate.y, sizeof(float));
+                std::memcpy(bytes.data() + offset + 8, &candidate.z, sizeof(float));
+                auto cpu = entry;
+                cpu.f_odd = cpu.mips3_float_mode ? &cpu.f1.u32l : &cpu.f0.u32h;
+                if (jfg_camera_probe(bytes.data(), bytes.size(), &cpu,
+                    state.active_overlay_sections.contains(game_module(OriginalModule::model_intersection)))) {
+                  const NativeGameMemory snapshot(bytes);
+                  ++snapshot_queries;
+                  return validate_height(candidate,
+                      {snapshot.f32(point),snapshot.f32(point+4U),snapshot.f32(point+8U)});
+                }
+                snapshot_available = false;
+              }
+#endif
               put(point,candidate);*context=entry;original(rdram,context);
               return validate_height(candidate,
                 {ram.f32(point),ram.f32(point+4U),ram.f32(point+8U)});
             });
           camera_queries=boom.queries;
+#if defined(JFG_CAMERA_PROBE_ENABLED)
+          if (state.gameplay_trace && camera_queries)
+            state.gameplay_trace.event("pc-camera-probes",{state.vi_retraces,camera_queries,snapshot_queries});
+#endif
           state.gameplay_trace.event(swimming?"pc-swimming-camera":"pc-camera-boom",{state.vi_retraces,
             std::bit_cast<std::uint32_t>(boom.distance),boom.queries,
             boom.constrained?1U:0U,boom.fallback?1U:0U,
@@ -2194,10 +2479,9 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
       keyboard_draw, keyboard_caller,
       keyboard_draw ? jfg::PresentationGuestView({rdram,kRdramSize}).u8(kRendererGameLayout.frontend_mode) : 0U,
       static_cast<std::uint32_t>(context->r4), static_cast<std::uint32_t>(context->r17));
-  // Interpolated presentation keeps the camera's four low angle bits.
-  // Original mode and all non-camera trig calls retain the native result.
+  // Keep the low four angle bits only for the identified camera matrix builders.
   const bool precision_camera_call=jfg::camera_precision_call(kRendererGameLayout,
-      (state.presentation_identity_enabled || jfg::shadow_quality_preference().load(std::memory_order_relaxed)==jfg::ShadowQuality::enhanced),target,
+      state.original_bug_fixes,target,
       static_cast<std::uint32_t>(context->r31),static_cast<std::uint32_t>(context->r6),
       static_cast<std::uint32_t>(context->r5));
   const auto precision_camera_angle=precision_camera_call ?
@@ -2319,20 +2603,17 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
 #endif
     return 1;
   }
-  const auto mapping = std::lower_bound(
-      std::begin(kMappings), std::end(kMappings), target,
-      [](const Mapping &candidate, const std::uint32_t lookup_address) {
-        return candidate.vram < lookup_address;
-      });
-  // Normalized overlay imports (including original CIC routines) must use
-  // the same checked publication/lease path as other generated overlays.
-  // The OS-execution profile never substitutes a mapped HLE overlay call.
-  const bool mapped = mapping != std::end(kMappings) && mapping->vram == target &&
-      !(state.guest_os_probe && target < kKseg0);
-  const char *name = mapped ? mapping->name : nullptr;
-  const std::size_t mapping_index =
-      mapped ? static_cast<std::size_t>(mapping - std::begin(kMappings))
-             : kMappingCount;
+  // The SDK map and linked section descriptors are immutable for this boot.
+  // The generated function table, overlay publication and leases are live.
+  auto& lookup = state.dispatch_lookups[((target >> 2U) ^ (target >> 12U)) & 511U];
+  if (!lookup.valid || lookup.target != target) {
+    const auto mapping = std::lower_bound(std::begin(kMappings), std::end(kMappings), target,
+        [](const Mapping& entry, std::uint32_t address) { return entry.vram < address; });
+    lookup = {target, mapping != std::end(kMappings) && mapping->vram == target
+        ? static_cast<std::size_t>(mapping - std::begin(kMappings)) : kMappingCount, nullptr, true};
+  }
+  const auto mapping_index = state.guest_os_probe && target < kKseg0 ? kMappingCount : lookup.sdk_index;
+  const char* name = mapping_index < kMappingCount ? kMappings[mapping_index].name : nullptr;
   if (name == nullptr) {
     if (recomp_func_t *const generated =
             jfg_generated_lookup_function(address)) {
@@ -2344,30 +2625,35 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
       // otherwise execute while that guard still reports it as unloaded.
       const std::uint32_t caller_section = state.executing_generated_section;
       const bool caller_is_overlay = state.executing_generated_overlay;
-      std::uint32_t target_section = UINT32_MAX;
-      JfgGeneratedSectionMetadata target_metadata{};
-      const auto cached_section = state.generated_section_cache.find(target);
-      if (cached_section != state.generated_section_cache.end()) {
-        target_section = cached_section->second.first;
-        target_metadata = cached_section->second.second;
-      } else {
-        for (std::uint32_t section = 0U;
-             section < jfg_generated_section_count(); ++section) {
-          JfgGeneratedSectionMetadata metadata{};
-          if (jfg_generated_section_metadata(section, &metadata) == 0)
-            fail_closed_dispatch(state, "generated", "section-metadata",
-                                 target);
-          const std::uint64_t text_begin = metadata.linked_vram;
-          const std::uint64_t text_end = text_begin + metadata.text_size;
-          if (target < text_begin || target >= text_end)
-            continue;
-          target_section = section;
-          target_metadata = metadata;
-          break;
+      if (!lookup.linked) {
+        auto cached = state.generated_section_cache.find(target);
+        if (cached == state.generated_section_cache.end()) {
+          std::uint32_t target_section = UINT32_MAX;
+          JfgGeneratedSectionMetadata target_metadata{};
+          for (std::uint32_t section = 0U;
+               section < jfg_generated_section_count(); ++section) {
+            JfgGeneratedSectionMetadata metadata{};
+            if (jfg_generated_section_metadata(section, &metadata) == 0)
+              fail_closed_dispatch(state, "generated", "section-metadata",
+                                   target);
+            const std::uint64_t text_begin = metadata.linked_vram;
+            const std::uint64_t text_end = text_begin + metadata.text_size;
+            if (target < text_begin || target >= text_end)
+              continue;
+            target_section = section;
+            target_metadata = metadata;
+            break;
+          }
+          cached = state.generated_section_cache.emplace(target, State::LinkedDispatch{
+              target_section, target_metadata, state.generated_relocation_targets.contains(target)}).first;
         }
-        state.generated_section_cache.emplace(target,
-            std::make_pair(target_section, target_metadata));
+        lookup.linked = &cached->second;
       }
+      // A nested guest call can replace the direct-mapped lookup slot. The
+      // descriptor is owned by an insertion-only map and stays valid.
+      const auto& linked = *lookup.linked;
+      const auto target_section = linked.section;
+      const auto& target_metadata = linked.metadata;
       if (target == kRunlinkColdLoad &&
           !note_guest_cold_overlay_load(state, static_cast<std::uint32_t>(context->r4)))
         fail_closed_dispatch(state, "runlink", "cold-load-identity", target);
@@ -2435,7 +2721,11 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
       }
 #endif
       context->r0 = 0;
+#if defined(JFG_PHASE8_LIVE_RUNTIME)
+      if (linked.has_relocation_entry) {
+#else
       if (state.generated_relocation_targets.contains(target)) {
+#endif
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
         const bool measure_relocation = state.diagnostic_cpu_costs;
         const auto relocation_start = measure_relocation ? std::chrono::steady_clock::now()
@@ -2707,6 +2997,10 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
         DiagnosticReticleDrawScope diagnostic_reticle(state,target,*context);
         DiagnosticLineOutputScope diagnostic_lines(state,target);
         DiagnosticWeatherScope diagnostic_weather_scope(state,target,*context);
+        std::optional<ReticleCapture> reticle_capture;
+        if (ReticleCapture::observes(target) && state.presentation_identity_enabled)
+          reticle_capture.emplace(state,target,*context);
+        RainPresentationCapture rain_capture(state,target,*context);
         std::optional<jfg::rain::Dispatch> rain_fade;
         if (jfg::rain::Dispatch::observes(kRendererGameLayout,target))
           rain_fade.emplace(kRendererGameLayout,state.rain_fade, std::span<std::uint8_t>{rdram,kRdramSize}, target,
@@ -2749,12 +3043,31 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
                 ram.u32(stack+0x10U),ram.u32(stack+0x14U)});
           }
         }
+        if (state.scene_trace_enabled && state.original_rsp_enabled) {
+          const auto ra = static_cast<std::uint32_t>(context->r31);
+          const bool kernel = target == 0x800755b0U && (ra == 0x80075364U || ra == 0x80075470U);
+          if (kernel || target == 0x800507f8U || target == flight_timing::dp_handler)
+            state.flight_trace.event("scene-service", {state.vi_retraces, state.cpu_count,
+                kernel ? ra - 8U : target, static_cast<std::uint32_t>(context->r4),
+                NativeGameMemory({state.rdram, kRdramSize}).u32(flight_timing::guest_vi_counter)});
+        }
+        if (state.scene_trace_enabled && target == flight_timing::dp_handler)
+          flight_timing::scene_dp(state);
+        if (state.ground_workload_enabled)
+          flight_timing::workload_enter(state, target, static_cast<std::uint32_t>(context->r4));
+        const auto measured_player = state.ground_trace_enabled && target == game_code("game.controlPlayer")
+            ? static_cast<std::uint32_t>(context->r4) : 0U;
+        const auto contact_actor = state.flight_trace_enabled ? flight_timing::enter(state, target, *context) : 0U;
         FlyingMotionScope flying_motion(state,target,*context);
         ModernAnimationScope modern_animation(state,target,*context);
         ModernGuestTableScope modern_table(state,target,static_cast<std::uint32_t>(context->r4));
         ModernRollScope modern_roll(state,target,*context);
         ModernCrawlDirectionScope modern_crawl_direction(state,target,*context);
         ModernProneRollMotionScope modern_prone_roll_motion(state,target,*context);
+        CustomPrintScope custom_print(state,target,*context);
+        DiagnosticPrintScope diagnostic_print(state,target,*context);
+        diagnostic_trace_call(state,target,*context);
+        DiagnosticScopeCalls diagnostic_scope(state,target,*context);
 #endif
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 #if defined(JFG_EXPERIMENTAL_NATIVE_PLAY_TIMING)
@@ -3012,9 +3325,29 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
         const auto reflection_actor=observe_reflection ? static_cast<std::uint32_t>(context->r21) : 0U;
         const auto reflection_stack=observe_reflection ? static_cast<std::uint32_t>(context->r29) : 0U;
         const auto tracer_caller=static_cast<std::uint32_t>(context->r31);
+        const auto mizar_section=game_module(OriginalModule::mizar);
+        const auto mizar_base=section_addresses?static_cast<std::uint32_t>(section_addresses[mizar_section]):0U;
+        const bool mizar_tracer=mizar_base && tracer_caller==mizar_base+
+            game_overlay_site("render.mizar.eye.tracer_return",OriginalModule::mizar);
         const bool observe_tracer=(state.presentation_identity_enabled || jfg::shadow_quality_preference().load(std::memory_order_relaxed)==jfg::ShadowQuality::enhanced) && target==game_code("game.objDrawTracer") &&
-            (tracer_caller==game_instruction("native.tracer_first_return") || tracer_caller==game_instruction("native.tracer_second_return"));
-        const auto tracer_actor=observe_tracer ? static_cast<std::uint32_t>(context->r20) : 0U;
+            (mizar_tracer || tracer_caller==game_instruction("native.tracer_first_return") || tracer_caller==game_instruction("native.tracer_second_return"));
+        const auto tracer_actor=observe_tracer ? static_cast<std::uint32_t>(mizar_tracer?context->r17:context->r20) : 0U;
+        std::uint32_t direct_sprite_actor=0U,direct_sprite_slot=0U,direct_sprite_asset_index=0U;
+        if(state.presentation_identity_enabled && target==game_code("game.camDoSpriteDirect") && mizar_base) {
+          const auto caller=static_cast<std::uint32_t>(context->r31);
+          const jfg::PresentationGuestView ram({rdram,kRdramSize});
+          if(caller==mizar_base+game_overlay_site("render.mizar.ball.sprite_return",OriginalModule::mizar)) {
+            direct_sprite_actor=static_cast<std::uint32_t>(context->r16);direct_sprite_slot=0x100U;
+            direct_sprite_asset_index=ram.u8(direct_sprite_actor+kRendererGameLayout.actor_variant);
+          } else if(caller==mizar_base+game_overlay_site("render.mizar.eye.glow_return",OriginalModule::mizar)) {
+            direct_sprite_actor=static_cast<std::uint32_t>(context->r17);direct_sprite_slot=0x101U;
+          } else if(caller==mizar_base+game_overlay_site("render.mizar.eye.flare_return",OriginalModule::mizar)) {
+            direct_sprite_actor=static_cast<std::uint32_t>(context->r17);direct_sprite_slot=0x102U;direct_sprite_asset_index=1U;
+          }
+        }
+        const auto direct_sprite_output=direct_sprite_actor?static_cast<std::uint32_t>(context->r6):0U;
+        const auto direct_sprite_anchor=direct_sprite_actor?jfg::PresentationGuestView({rdram,kRdramSize}).u32(direct_sprite_output):0U;
+        const auto direct_sprite_asset=direct_sprite_actor?static_cast<std::uint32_t>(context->r7):0U;
         const jfg::PresentationGuestView tracer_ram({rdram,kRdramSize});
         const auto tracer_vertex_output=observe_tracer ? static_cast<std::uint32_t>(context->r5) : 0U;
         const auto tracer_vertices=observe_tracer ? tracer_ram.u32(tracer_vertex_output) : 0U;
@@ -3045,13 +3378,53 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
             observe_rigid ? static_cast<std::uint32_t>(context->r6) : 0U;
         const auto rigid_output = observe_rigid ? static_cast<std::uint32_t>(context->r5) : 0U;
         const auto rigid_matrix = observe_rigid ? jfg::PresentationGuestView({rdram,kRdramSize}).u32(rigid_output) : 0U;
+        // A custom-printed actor's own float model matrix: its draw concatenates
+        // world with the camera (mathMtxCatF) and converts that product
+        // (mathMtxF2L) into the emitted matrix. Bind after the conversion returns.
+        const bool observe_custom_matrix = (state.presentation_identity_enabled ||
+            jfg::shadow_quality_preference().load(std::memory_order_relaxed)==jfg::ShadowQuality::enhanced) &&
+            state.custom_print_actor != 0U;
+        if (observe_custom_matrix && target == game_code("game.mathMtxCatF"))
+          state.custom_matrix_cat = {static_cast<std::uint32_t>(context->r4), static_cast<std::uint32_t>(context->r6)};
+        const bool bind_custom_matrix = observe_custom_matrix && target == game_code("game.mathMtxF2L") &&
+            state.custom_matrix_cat[1] != 0U && static_cast<std::uint32_t>(context->r4) == state.custom_matrix_cat[1];
+        const auto custom_matrix_output = bind_custom_matrix ? static_cast<std::uint32_t>(context->r5) : 0U;
+        const auto custom_matrix_world = bind_custom_matrix ? state.custom_matrix_cat[0] : 0U;
+        const auto custom_matrix_actor = bind_custom_matrix ? state.custom_print_actor : 0U;
+        // partAllocate's sixth argument (caller's sp+0x14) is the emitting actor.
+        const auto particle_emitter = target == game_code("game.partAllocate") ?
+            jfg::PresentationGuestView({rdram,kRdramSize}).u32(static_cast<std::uint32_t>(context->r29)+0x14U) : 0U;
+        // lightPrepare(actor, model, params, ...): under Enhanced its vertex colours
+        // use the main light without nearby-light attenuation; the game's bytes
+        // are restored after the call (see enhanced_lighting.hpp).
+        std::optional<jfg::EnhancedMainLight> enhanced_main_light;
+        if (target == game_code("game.lightPrepare") &&
+            jfg::shadow_quality_preference().load(std::memory_order_relaxed)==jfg::ShadowQuality::enhanced) {
+          NativeGameMemory light_memory({rdram, kRdramSize});
+          enhanced_main_light = jfg::enhanced_prepare_main_light(light_memory,
+              static_cast<std::uint32_t>(context->r6),
+              game_view(light_memory).u32(game_data_ref("globals.levelHeader")));
+        }
 #endif
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
         jfg::ActorLodPresentationScope actor_lod_presentation(kRendererGameLayout,
             {rdram,kRdramSize},target,static_cast<std::uint32_t>(context->r4),
             target==game_code("game.objPrintModelObject") && jfg::actor_lod_preference().load(std::memory_order_relaxed)==jfg::ActorLod::high);
+        jfg::HiddenShipThrusters hidden_thrusters;
+        if (state.original_bug_fixes && target_section == game_module(OriginalModule::animated_ship) &&
+            target_metadata.is_overlay && target >= target_metadata.linked_vram) {
+          const auto offset = target - target_metadata.linked_vram;
+          const auto rom = std::span<const std::uint8_t>{state.rom, state.rom_size};
+          if (offset < target_metadata.text_size && target_metadata.rom_start <= rom.size() &&
+              target_metadata.text_size <= rom.size() - target_metadata.rom_start) {
+            const auto callback = rom.subspan(target_metadata.rom_start, target_metadata.text_size).subspan(offset);
+            const auto actor = static_cast<std::uint32_t>(context->r6);
+            if (hidden_thrusters.hide(kRendererGameLayout, {rdram,kRdramSize}, actor, callback))
+              state.gameplay_trace.event("hidden-ship-thrusters",{state.vi_retraces,actor});
+          }
+        }
         jfg::CameraHelperPresentationScope camera_helper_presentation(kRendererGameLayout,
-            {rdram,kRdramSize},target,static_cast<std::uint32_t>(context->r7));
+            {rdram,kRdramSize},target,static_cast<std::uint32_t>(context->r7),state.original_bug_fixes);
         const auto function_started = state.diagnostic_cpu_costs ? std::chrono::steady_clock::now()
             : std::chrono::steady_clock::time_point{};
         const auto function_children = state.profile_function_self_ns;
@@ -3069,6 +3442,14 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
           pool(rdram, context);
         } else
 #endif
+        // The complete device route first: the MI-mask and SP variants below
+        // rewrite only their pinned accesses, so their other device accesses
+        // (MI mode and interrupt registers on thread switches) would trap.
+        if(target_metadata.is_overlay==0U && state.mmio_trace && state.mmio_trace->inplace_traps &&
+           state.mmio_trace->direct_io && jfg::boot::direct_io_function(target,rdram,context)) {
+          // Same generated body, probes and timing; device-register accesses
+          // complete through the in-place MMIO logic without an exception.
+        } else
         if(target_metadata.is_overlay==0U && state.mmio_trace &&
            state.mmio_trace->direct_mi_mask_access && jfg::boot::direct_mi_mask_function(target,rdram,context)) {
           // Pinned context-save/restore mask accesses use the existing device
@@ -3110,6 +3491,15 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
           generated(rdram, context);
 
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+        if (state.scene_trace_enabled && target == game_code("game.viFrameSync"))
+          flight_timing::scene_frame(state);
+        if (state.ground_workload_enabled) {
+          if (target == game_code("game.viFrameSync")) flight_timing::workload(state, "work-sync-return");
+          if (target == game_code("game.rcpWaitDP")) flight_timing::workload(state, "work-wait-return");
+        }
+        if (measured_player) flight_timing::ground_player_return(state, measured_player);
+        if (contact_actor && static_cast<std::uint32_t>(context->r2))
+          flight_timing::record(state, flight_timing::contact, contact_actor);
         state.pc_aim_distance_actor=prior_aim_actor;state.pc_aim_distance_stack=prior_aim_stack;
         if (measure_vi_sync) {
           NativeGameMemory sync_ram({rdram,kRdramSize});
@@ -3124,6 +3514,7 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
         }
         trace_shadow_mask(1U);
         finish_precision_camera();
+        hidden_thrusters.restore();
         camera_helper_presentation.restore();
         if (rain_fade) {
           const auto native_result = context->r2;
@@ -3181,6 +3572,12 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
           const bool restored=std::fesetenv(&audio_environment)==0;
           if(!delivered || !restored)
             fail_closed_dispatch(state,"audio","immediate-host-delivery",target);
+        }
+        if(direct_sprite_actor && tracer_ram.u32(direct_sprite_output)==direct_sprite_anchor+10U) {
+          state.presentation_identities.direct_sprite({rdram,kRdramSize},direct_sprite_anchor,
+              direct_sprite_actor,direct_sprite_asset,direct_sprite_asset_index,direct_sprite_slot,state.vi_retraces);
+          if(state.gameplay_trace)state.gameplay_trace.event("direct-sprite-draw",
+              {state.vi_retraces,direct_sprite_actor,tracer_caller,direct_sprite_anchor,direct_sprite_asset,direct_sprite_slot});
         }
         if(observe_tracer && tracer_ram.u32(tracer_vertex_output)==tracer_vertices+40U &&
            tracer_ram.u32(tracer_list)==0x01010040U) {
@@ -3268,9 +3665,21 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
           if(observe_shuriken)
             state.gameplay_trace.event("shuriken-matrix",{state.vi_retraces,rigid_actor,rigid_matrix});
         }
+        if (bind_custom_matrix) {
+          state.presentation_identities.rigid({rdram,kRdramSize},custom_matrix_output,custom_matrix_actor,
+              state.vi_retraces,0U,custom_matrix_world);
+          if (state.gameplay_trace)
+            state.gameplay_trace.event("custom-matrix",{state.vi_retraces,custom_matrix_actor,
+                custom_matrix_output,custom_matrix_world});
+        }
         if ((state.presentation_identity_enabled || jfg::shadow_quality_preference().load(std::memory_order_relaxed)==jfg::ShadowQuality::enhanced) && target == game_code("game.partAllocate"))
           state.presentation_identities.particle_allocate({rdram,kRdramSize},
-              static_cast<std::uint32_t>(context->r2));
+              static_cast<std::uint32_t>(context->r2),particle_emitter);
+        if (enhanced_main_light) {
+          NativeGameMemory light_memory({rdram, kRdramSize});
+          jfg::enhanced_finish_main_light(light_memory, *enhanced_main_light);
+          ++state.enhanced_main_light_restores;
+        }
         if (measure_update) {
           if(state.mmio_trace) {
             const auto rom_after=state.mmio_trace->pi_dma.rom_transfers();
@@ -3880,17 +4289,25 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
     recomp_func_t *const generated = jfg_generated_lookup_function(address);
     if (generated == nullptr)
       fail_closed_dispatch(state, "guest-os", "original-body-unavailable", target);
-    // Input is latched at the same SDK poll boundary as the recorded route.
-    // Original code still builds/reads every PIF packet and delivers messages.
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+    std::optional<std::uint64_t> controller_submission;
+#endif
     if (target == original_os_entry("osContStartReadData")) {
       ++state.controller_read_start_calls;
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
-      sample_live_controller(state);
+      controller_submission = state.mmio_trace->si_dma.transfers();
+      if (state.controller_readout) state.controller_button_history.fill({});
+      state.controller_readout.reset();
+      sample_live_controller(state, true);
 #endif
       state.mmio_trace->si_dma.sample(state.controller_ports.samples);
     }
-    if (target == original_os_entry("osContGetReadData"))
+    if (target == original_os_entry("osContGetReadData")) {
       ++state.controller_get_data_calls;
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+      consume_controller_readout(state);
+#endif
+    }
     if (target == original_os_entry("osSpTaskLoad")) {
       if (state.mmio_trace->sp_deadline || state.mmio_trace->sp_launch ||
           !memory.read_u32(a0, state.loaded_rsp_task_type))
@@ -3898,7 +4315,14 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
       state.loaded_rsp_task = a0;
       ++state.sp_task_load_calls;
     }
-    if (target == original_os_entry("osSpTaskStartGo")) ++state.sp_task_start_calls;
+    if (target == original_os_entry("osSpTaskStartGo")) {
+      ++state.sp_task_start_calls;
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+      if (state.ground_workload_enabled) flight_timing::workload(state, "work-task-start", a0);
+      if (state.scene_trace_enabled && state.original_rsp_enabled)
+        state.flight_trace.event("scene-service", {state.vi_retraces, state.cpu_count, target, a0});
+#endif
+    }
     if (target == original_os_entry("osRecvMesg")) ++state.queue_recv_calls;
     if (target == original_os_entry("osSendMesg")) ++state.queue_send_calls;
     if (state.guest_clock_trace.is_open() && state.observed_guest_instructions < 1000000U)
@@ -3919,8 +4343,32 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
       state.native_fast_ready=false;state.host_clock_poll_budget=0U;
     } else
 #endif
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+    // A mapped SDK routine with a complete device-route variant runs that variant:
+    // the same generated body, probes and timing, with its device-register
+    // accesses completed in place without an exception. Mapped routines never
+    // reach the route chain of generated calls, so __osDispatchThread's MI mask
+    // restore trapped on every thread switch (code-audit-20261124, trap sites).
+    if (state.mmio_trace && state.mmio_trace->inplace_traps && state.mmio_trace->direct_io &&
+        jfg::boot::direct_io_function(target, rdram, context)) {
+    } else
+#endif
     generated(rdram, context);
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+    if (controller_submission)
+      arm_controller_readout(state, static_cast<std::int32_t>(context->r2) == 0 &&
+          state.mmio_trace->si_dma.transfers() > *controller_submission);
+    if (state.ground_trace_enabled && target == original_os_entry("osContGetReadData")) {
+      // OSContPad has buttons, signed stick X/Y, and error at byte four.
+      // Timestamp the returned packet independently of the later player update.
+      const NativeGameMemory ram({state.rdram, kRdramSize});
+      if (ram.valid(a0, 5)) {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        state.flight_trace.event("ground-pad-delivered", {state.vi_retraces, state.controller_samples,
+            ram.u16(a0), ram.u8(a0 + 2), ram.u8(a0 + 3), ram.u8(a0 + 4), state.cpu_count,
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count())});
+      }
+    }
     // The original SDK routine must complete its PIF/DMA submission before a
     // poll probe stops. This matches the declared controller-read return
     // boundary without replacing guest device behavior with an HLE service.
@@ -3969,7 +4417,10 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
       state.rt64_vi.horizontal_start = state.vi_blacked ? 0 : state.vi_mode_horizontal_start;
     }
 #endif
+
     if (target == original_os_entry("osViSwapBuffer")) {
+      if (state.scene_trace_enabled)
+        state.flight_trace.event("scene-buffer-swap", {state.vi_retraces, a0, state.rt64_vi.origin, state.cpu_count});
       ++state.vi_swap_calls;
       state.vi_current_framebuffer = state.vi_next_framebuffer;
       state.vi_next_framebuffer = a0;
@@ -5487,7 +5938,7 @@ int native_cpu_operation(void* opaque, void* guest_context, std::uint32_t operat
     if (operation == JFG_CPU_READ_MI_MASK || operation == JFG_CPU_WRITE_MI_MASK) {
       auto* trace = state.mmio_trace;
       if (selector != 0xa430000cU || trace == nullptr ||
-          !state.diagnostic_host_clock || !trace->native_elapsed_time ||
+          (!(state.diagnostic_host_clock && trace->native_elapsed_time) && !state.original_rsp_enabled) ||
           !trace->guest_execution || !trace->guest_mi_mask ||
           !trace->mi_mask.initialized() || trace->pending_page != nullptr) return 0;
       const auto address = reinterpret_cast<std::uintptr_t>(trace->pages[2U]) + 0x0cU;
@@ -5845,6 +6296,26 @@ extern "C" void jfg_phase9_execution_probe(unsigned section, unsigned pc,
   jfg_phase9_execution_probe_slow(section,pc,word,context);
 }
 
+// Generated callers group only contiguous integer register operations with no
+// callbacks. Each member still runs its original recompiled arithmetic.
+extern "C" int jfg_phase9_register_timing_span(unsigned first_pc, unsigned count,
+                                                unsigned last_word, void* context) {
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+  auto* state = g_active_child_state;
+  if (state && context && !state->diagnostic_cpu_costs &&
+      jfg::boot::account_register_fetches(*state, *static_cast<recomp_context*>(context),
+                                           first_pc, count, last_word)) {
+    if (state->scene_trace_enabled) {
+      state->native_span_instructions += count;
+      ++state->native_span_commits;
+    }
+    return 1;
+  }
+#endif
+  return 0;
+}
+
+// The generated fallback retains a separate hook at every guest instruction.
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME) && defined(JFG_NATIVE_CUTSCENE_POOL_ENABLED)
 extern "C" void jfg_cutscene_pool_search(unsigned release, unsigned table_base, recomp_context* cpu) {
   auto* state = g_active_child_state;
@@ -5870,6 +6341,53 @@ extern "C" void jfg_cutscene_pool_search(unsigned release, unsigned table_base, 
   }
 }
 #endif
+
+extern "C" int jfg_phase9_cached_timing_span(unsigned first_pc, unsigned count,
+    unsigned last_word, unsigned extra_cycles, unsigned cop1, const std::uint64_t* addresses,
+    const unsigned char* accesses, unsigned memory_count, void* context) {
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+  static const bool enabled = [] {
+    char value[2]{};
+    const auto length = GetEnvironmentVariableA("JFG_DIAGNOSTIC_CACHED_INSTRUCTION_BLOCKS", value, sizeof(value));
+    return length == 0U || (length == 1U && value[0] == '1');
+  }();
+  auto* state = g_active_child_state;
+  if (enabled && state && context && !state->diagnostic_cpu_costs &&
+      jfg::boot::account_cached_instructions(*state, *static_cast<recomp_context*>(context),
+          first_pc, count, last_word, extra_cycles, cop1 != 0, addresses, accesses, memory_count)) {
+    if (state->scene_trace_enabled) {
+      state->native_span_instructions += count;
+      ++state->native_span_commits;
+    }
+    return 1;
+  }
+#endif
+  return 0;
+}
+
+extern "C" unsigned jfg_phase9_cached_integer_loop(unsigned pc, unsigned instructions,
+    unsigned last_word, std::uint64_t base, unsigned stride, std::uint64_t iterations,
+    const unsigned* accesses, unsigned access_count, void* context) {
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+  static const bool enabled = [] {
+    char value[2]{};
+    const auto length = GetEnvironmentVariableA("JFG_DIAGNOSTIC_CACHED_INTEGER_LOOPS", value, sizeof(value));
+    return length == 0U || (length == 1U && value[0] == '1');
+  }();
+  auto* state = g_active_child_state;
+  if (enabled && state && context && !state->diagnostic_cpu_costs) {
+    const unsigned completed = jfg::boot::account_cached_integer_loop(
+        *state, *static_cast<recomp_context*>(context), pc, instructions, last_word,
+        base, stride, iterations, accesses, access_count);
+    if (completed && state->scene_trace_enabled) {
+      state->native_span_instructions += completed * instructions;
+      ++state->native_span_commits;
+    }
+    return completed;
+  }
+#endif
+  return 0;
+}
 
 extern "C" void jfg_phase9_execution_probe_predecoded(unsigned metadata, unsigned pc,
                                           unsigned word, void* context) {
@@ -6013,6 +6531,7 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
               observed[0],observed[1],observed[2],observed[3]});
           // Fatal replay rejection exits without ordinary shutdown. Drain the
           // async diagnostic writer so the failure record reaches disk.
+          state.flight_trace.finish();
           state.gameplay_trace.finish();
           fail_closed_dispatch(state,"native-clock","sample-boundary-mismatch",pc);
         }
@@ -6115,6 +6634,20 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
         }
       }
 
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME) && defined(JFG_ORIGINAL_RSP_PIPELINE)
+      // This observer never creates a guest interrupt or shortens a guest
+      // execution span. If the CPU sleeps through scanout, the VI interrupt
+      // uses its usual fallback.
+      // The VI address can precede the corresponding enhanced world workload.
+      // Keep the request pending until the decoder has published that scene.
+      // The next interrupt is the fallback for CPU-only and unmapped screens.
+      if (mmio.vi_visible_at <= state.cpu_count && state.cpu_count < mmio.vi_next &&
+          jfg::frame_diagnostic_state().vi.load(std::memory_order_acquire) == state.vi_frames) {
+        mmio.vi_visible_at = UINT64_MAX;
+        present_device_field(state, mmio.vi_clock, pc);
+        mmio.visible_field_sampled = state.displayed_field.has_value();
+      }
+#endif
       if (state.guest_clock_trace && mmio.traced_si_sequence != mmio.device_si_sequence) {
         state.guest_clock_trace << "si\t" << state.cpu_count << '\t' << std::hex
             << mmio.device_si_offset << '\t' << mmio.device_si_value << '\t'
@@ -6165,6 +6698,18 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
       // until every reached device has an independently qualified owner.
       if (!state.play_mode && state.observed_guest_instructions > 24000000000ULL)
         fail_closed_dispatch(state, "guest-os", "instruction-budget", pc);
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+      if (state.original_rsp_enabled && state.guest_active_rsp_type == 1U &&
+          !state.rsp_yield_requested && !state.graphics_dp_delivered && mmio.sp_yield_request &&
+          (!state.rsp_result_ready || (mmio.sp_deadline && *mmio.sp_yield_request < *mmio.sp_deadline))) {
+        state.rsp_yield_requested = true;
+        const auto elapsed = (std::max)(*mmio.sp_yield_request, state.rsp_launch_count) - state.rsp_launch_count;
+        state.original_rsp_clock->request_yield(static_cast<std::uint32_t>((elapsed * 4 + 2) / 3));
+        state.rsp_result_ready = false;
+        mmio.sp_deadline = state.cpu_count;
+        mmio.dp_deadline.reset();
+      }
+#endif
       if (mmio.sp_launch) {
         hle::GuestMemory memory({state.rdram, kRdramSize}, hle::GuestMemory::Layout::native_word_big_endian);
         std::uint32_t flags = 0, device_type = 0;
@@ -6176,15 +6721,53 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
           fail_closed_dispatch(state, "guest-rsp", "unqualified-task-launch", pc);
         state.guest_active_rsp_task = state.loaded_rsp_task;
         state.guest_active_rsp_type = device_type;
-        mmio.sp_deadline = *mmio.sp_launch + (device_type == 1 ? 1000U : 4000U);
+        const auto start = *mmio.sp_launch;
         if (device_type == 1) {
-          if (mmio.dp_deadline || !state.pending_graphics_tasks.empty() ||
-              !execute_live_graphics_task(state, memory))
-            fail_closed_dispatch(state, "guest-rsp", "graphics-task-rejected", pc);
-          mmio.dp_deadline = mmio.sp_deadline;
+          if (state.original_rsp_enabled && state.suspended_graphics_task) {
+            // osSpTaskLoad clears OS_TASK_YIELDED on the CPU descriptor
+            // after copying it to SP DMEM. Bit 1 there is DP_WAIT.
+            std::uint32_t device_flags = 0;
+            std::memcpy(&device_flags, mmio.sp_dma.memory().data() + 0xfc4U, sizeof(device_flags));
+            if (state.suspended_graphics_task != state.loaded_rsp_task || !(device_flags & 1U))
+              fail_closed_dispatch(state, "guest-rsp", "unexpected-graphics-resume", pc);
+            state.suspended_graphics_task = 0;
+          } else {
+            if (mmio.dp_deadline || !state.pending_graphics_tasks.empty() ||
+                !execute_live_graphics_task(state, memory))
+              fail_closed_dispatch(state, "guest-rsp", "graphics-task-rejected", pc);
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+            state.graphics_dp_delivered = false;
+#endif
+          }
+          if (!state.original_rsp_enabled) {
+            mmio.sp_deadline = start + 1000U;
+            mmio.dp_deadline = mmio.sp_deadline;
+          }
+        } else if (!state.original_rsp_enabled) {
+          mmio.sp_deadline = start + 4000U;
+        }
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+        if (state.original_rsp_enabled) {
+          state.rsp_launch_count = start;
+          state.rsp_yield_requested = false;
+          start_original_rsp(state, mmio, pc);
+          if (device_type == 1U) submit_live_graphics_at_launch(state, pc);
+        }
+#endif
+        if (state.scene_trace_enabled && state.original_rsp_enabled) {
+          std::uint32_t size = 0, device_flags = 0;
+          std::memcpy(&size, mmio.sp_dma.memory().data() + 0xff4, sizeof(size));
+          std::memcpy(&device_flags, mmio.sp_dma.memory().data() + 0xfc4, sizeof(device_flags));
+          state.flight_trace.event("scene-rcp-launch", {state.vi_retraces, start, device_type,
+              flags, mmio.sp_deadline.value_or(0), mmio.dp_deadline.value_or(0),
+              state.loaded_rsp_task, size, device_flags,
+              NativeGameMemory({state.rdram, kRdramSize}).u32(flight_timing::guest_vi_counter)});
         }
         mmio.sp_launch.reset();
       }
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+      if (state.original_rsp_enabled) advance_original_rsp(state, mmio, pc);
+#endif
       const bool device_boundary = state.guest_previous_delay || state.guest_eret_boundary;
       if (device_boundary) {
         std::array<ReferenceEventCandidate, 7> candidates{};
@@ -6200,9 +6783,10 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
         add(ReferenceEvent::dp, mmio.dp_deadline);
         add(ReferenceEvent::ai, mmio.ai_dma.deadline());
         const auto events = std::span(candidates).first(event_count);
-        const auto reference_selected = state.diagnostic_host_clock ? ReferenceEventSelection{}
+        const bool simultaneous_devices = state.diagnostic_host_clock || state.original_rsp_enabled;
+        const auto reference_selected = simultaneous_devices ? ReferenceEventSelection{}
             : select_reference_event(events, state.cpu_count);
-        const auto native_batch = state.diagnostic_host_clock
+        const auto native_batch = simultaneous_devices
             ? select_native_event_batch(events, state.cpu_count) : NativeEventBatch{};
         if (!native_batch.valid)
           fail_closed_dispatch(state, "native-clock", "invalid-device-batch", pc);
@@ -6210,13 +6794,13 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
         // equal-deadline batch. Device transfer data is already visible; each
         // completion updates its own status/latch. SP work finishes before the
         // final CPU interrupt observation, including when DP shares its deadline.
-        if (state.diagnostic_host_clock && native_batch.size > 1U)
+        if (simultaneous_devices && native_batch.size > 1U)
           state.gameplay_trace.event("native-device-batch", {state.vi_retraces,
               state.cpu_count, native_batch.deadline, native_batch.size});
-        const auto completions = state.diagnostic_host_clock
+        const auto completions = simultaneous_devices
             ? (std::max)(native_batch.size, std::size_t{1}) : std::size_t{1};
         for (std::size_t completion = 0; completion < completions; ++completion) {
-        const auto selected = state.diagnostic_host_clock
+        const auto selected = simultaneous_devices
             ? ReferenceEventSelection{true, native_batch.size ?
                 std::optional<ReferenceEvent>{native_batch.sources[completion]} : std::nullopt}
             : reference_selected;
@@ -6248,6 +6832,10 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
         case ReferenceEvent::vi:
           mmio.mi_pending |= 8U;
           ++state.vi_frames;
+          state.last_vi_interrupt_count = mmio.vi_next;
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+          if (state.ground_trace_enabled) flight_timing::ground_video_field(state, mmio.vi_clock);
+#endif
           // Host playback follows the original VI device clock. This does not
           // advance Count, invent a guest event, or adjust a cinematic cue.
           if (state.original_os_host_pacing && !state.diagnostic_host_clock && state.host_audio.started()) {
@@ -6265,7 +6853,10 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
                 mmio.vi_next, std::chrono::steady_clock::now(),
                 state.host_audio.underruns());
             const auto before_wait = std::chrono::steady_clock::now();
-            if (before_wait < target_time)
+            // sleep_until rounds to whole milliseconds and depends on the
+            // process timer resolution; the high-resolution waitable timer
+            // does not. Keep the old wait where that timer is unavailable.
+            if (before_wait < target_time && !state.host_deadline_wait.until(target_time))
               std::this_thread::sleep_until(target_time);
             const auto now = std::chrono::steady_clock::now();
             if (state.gameplay_trace) {
@@ -6281,6 +6872,13 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
                 << '\t' << std::chrono::duration_cast<std::chrono::microseconds>(now-target_time).count()
                 << '\n';
           }
+#if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME) && defined(JFG_ORIGINAL_RSP_PIPELINE)
+          mmio.observe_visible_fields = state.present_at_device_field && state.original_rsp_enabled &&
+              state.rt64_shell && state.frame_capture_path.empty() && !state.diagnostic_cutscene_capture;
+          if (!mmio.visible_field_sampled) present_device_field(state, mmio.vi_clock, pc);
+          mmio.visible_field_sampled = false;
+          mmio.vi_visible_at = UINT64_MAX;
+#endif
           if (state.diagnostic_host_clock) {
             if (!state.original_os_host_anchor_ready && state.host_audio.started()) {
               state.host_audio.settle_startup_queue();
@@ -6335,7 +6933,31 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
         case ReferenceEvent::compare: state.guest_timer.advance(state.cpu_count); break;
         case ReferenceEvent::ai: mmio.ai_dma.advance(state.cpu_count); break;
         case ReferenceEvent::sp: {
-          if (state.guest_active_rsp_type == 1) complete_pending_live_graphics_tasks(state, pc);
+          bool yielded = false;
+          std::uint32_t set_signals = 4, clear_signals = 0;
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+          if (state.original_rsp_enabled) {
+            trace_rsp_bus(state, mmio, true);
+            const auto& prediction = state.rsp_measurement;
+            state.physical_display = prediction.display_after_break;
+            state.physical_raster = state.original_rsp_clock->completed_raster();
+            state.display_count = mmio.sp_deadline;
+            yielded = (prediction.signals & 2U) != 0U;
+            set_signals = prediction.set_signals;
+            clear_signals = prediction.clear_signals;
+            if (yielded) {
+              if (state.guest_active_rsp_type != 1 || prediction.yield_address > kRdramSize - prediction.yield_size)
+                fail_closed_dispatch(state, "guest-rsp", "invalid-original-yield", pc);
+              state.suspended_rsp_memory = state.original_rsp_clock->retain_launch_memory();
+              std::memcpy(state.rdram + prediction.yield_address, prediction.yield_data, prediction.yield_size);
+            }
+          }
+#endif
+          if (state.guest_active_rsp_type == 1) {
+            if (yielded) state.suspended_graphics_task = state.guest_active_rsp_task;
+            if (!state.original_rsp_enabled)
+              complete_pending_live_graphics_tasks(state, pc);
+          }
           else if (state.guest_active_rsp_type == 2) {
             hle::GuestMemory memory({state.rdram, kRdramSize}, hle::GuestMemory::Layout::native_word_big_endian);
             const auto loaded = state.loaded_rsp_task;
@@ -6344,12 +6966,21 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
               fail_closed_dispatch(state, "guest-rsp", "audio-task-rejected", pc);
             state.loaded_rsp_task = loaded;
           } else fail_closed_dispatch(state, "guest-rsp", "completion-without-task", pc);
-          if (!mmio.sp_status.complete_task()) fail_closed_dispatch(state, "guest-rsp", "completion-status", pc);
+          if (!mmio.sp_status.complete_break(set_signals, clear_signals)) fail_closed_dispatch(state, "guest-rsp", "completion-status", pc);
           mmio.sp_deadline.reset();
           state.guest_active_rsp_task = state.guest_active_rsp_type = 0;
           break;
         }
-        case ReferenceEvent::dp: mmio.mi_pending |= 32U; mmio.dp_deadline.reset(); break;
+        case ReferenceEvent::dp:
+          if (state.original_rsp_enabled) {
+            complete_pending_live_graphics_tasks(state, pc);
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+            state.graphics_dp_delivered = true;
+#endif
+          }
+          mmio.mi_pending |= 32U;
+          mmio.dp_deadline.reset();
+          break;
         }
         mmio.mi_pending = (mmio.mi_pending & ~1U) | (mmio.sp_status.interrupt() ? 1U : 0U);
         mmio.mi_pending = (mmio.mi_pending & ~2U) | (mmio.si_dma.interrupt() ? 2U : 0U);
@@ -6436,8 +7067,10 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
           state.device_event_previous_word = word;
         }
       }
-      // Mupen's annulled ordinary likely slots still advance Count. Other
-      // likely families require their own profile coverage before use.
+      // N64Recomp jumps past an annulled branch-likely delay slot, including
+      // its hook, so that slot is currently charged no fetch or cycle. The
+      // VR4300 still fetches it; correcting this needs hardware timing
+      // evidence first (AUDIT-20261124 A4).
       if (!state.diagnostic_host_clock) {
         const auto cycles = jfg_full_cache_cost(pc,word,&cpu,state.rdram)
             + state.diagnostic_cpu_half_tick;

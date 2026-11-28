@@ -60,3 +60,30 @@ The [AUDIO-004 investigation](../issues/audio-crackle-persistent-latency.md)
 documents thresholds, accounting, controlled fault tests, the informative
 failed run and remaining reporter gates. Owner listening found no regression; the affected
 reporter's trigger and affected-machine retest remain open. This change was not delivered in v1.4.0.
+
+## Device-clock playback in the local NTSC-U build
+
+The physical-timing Play build runs the original audio manager and AI DMA at
+guest speed. During a slow level load, a 736-frame packet at 22,018 Hz can
+arrive several device periods late. SDL consumes continuously on its own thread.
+The host primes 160 ms of source audio, then supplies SDL from the original
+stereo samples. If the producer keeps up, playback copies the samples exactly
+before applying the player's volume setting.
+
+When the reserve falls, the callback adjusts tempo to the measured packet
+arrival rate. It aligns overlapping windows of the waveform across both
+channels to preserve pitch. A low reserve allows more stretch during a loading
+stall. The source cursor always advances. If source samples run out, the device
+receives silence for the actual deficit and the missing-frame count increases.
+A frontend pause suspends the device. Closing the game takes a final device
+snapshot before flushing diagnostics.
+
+Guest DMA completion and game simulation use their own clocks. An audio effect
+can reach the listener later when the PC falls behind. The output reserve is
+measured in **source** frames. The optional raw PCM file captures those original
+frames before volume and tempo processing. Its CSV sidecar also records cumulative
+delivered, missing and stretched **device** frames. The compact timing trace
+writes an `audio-playout` row on clean exit with the retrace number and those
+three device counters. A frame here contains one left and one right sample.
+The null sink and legacy queued-device modes keep their respective playback
+policies. [Implementation and verification](../issues/walking-audio-interruptions.md)

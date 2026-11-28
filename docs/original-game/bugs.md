@@ -23,6 +23,7 @@ separately. A screenshot alone does not establish the console or capture setup.
 - **Recomp decision: fixed intentionally.** The supported `AnimCamera` is hidden only at its draw
   boundary, with the original flag restored immediately. Camera simulation and legitimate props with
   the same behavior remain intact. Included in **v1.4.0**; owner accepted the reviewed sequence at 120 FPS.
+- **Current local candidate:** On hides the helper at draw time. Off allows the original mesh to appear. The separate camera-cut correction remains active in both modes.
 - **Limits:** not an exhaustive survey of every camera helper, ROM region or cinematic.
 
 The separate bad-angle camera-cut interpolation was a recomp defect, not this native bug.
@@ -35,24 +36,25 @@ and [published qualification](../releases/qualification-1.4.0.md).
 - **Hardware evidence:** on October 31 the owner explicitly rechecked this departure
   on physical NTSC N64 hardware and confirmed the absence. Console/display details
   and a separate check of each reported Vela departure were not recorded.
-- **Classification:** on November 8 the owner classified issue #45 as a native
-  NTSC bug to correct in a future update. This supersedes the earlier decision
-  to catalog the observation only as a regional difference.
+- **Classification:** the owner deferred a correction on November 8. On November 9
+  the owner clarified that this is an original regional difference and that a bug
+  in the USA release is the suspected explanation, not an established cause.
 - **Regional comparison:** the owner heard music on the same departure in the
-  original PAL ROM using EmuHawk. This is not a PAL hardware test; Japanese music
-  behavior remains unverified.
-- **Cause:** the underlying regional code/asset cause is unconfirmed.
-- **Recomp decision: deferred correction.** Address #45 with a different approach
-  in a separate general native-bug-fixes update. Implementation details and release
-  timing are not selected. The earlier Walkway override remains removed; no new
-  runtime change or fix acceptance follows from this documentation decision.
-- **Remaining scope:** assess the two Vela routes individually when planning and
-  validating that future update; do not infer that all three routes were checked.
+  original PAL ROM using EmuHawk. This is not a PAL hardware test. On November 9
+  the owner also reported music present in JP; the JP test setup was not supplied.
+- **Regional cause and remedy:** the US Walkway, Sekhmet and Goldwood Lodge departure headers select tunes 2, 21 and 23. The PAL and Japanese headers for those shots all select tune 7. In the local candidate **Fix native N64 bugs** defaults to On and selects 7 for the three matching US routes. Off restores the original selections and handoffs. All three choices were exercised in both modes in US Play. Owner listening for the current mix and further hardware checks remain open.
 
 See the [issue history](../development/issues/flight-transition-missing-music.md)
 and [regional observations](regional-differences.md).
 
 ## Owner-reported native bugs
+
+### N64-004: Ship boosters stay in place during Juno's departure
+
+The owner confirmed that the boosters stay in place as the ship moves away
+in the original game. The example is Juno leaving SS Anubis after rescuing
+Vela. Region and hardware setup were unspecified. The two stationary blue rings come from an older, hidden ship whose engine callback still submits its cones. **Fix native N64 bugs** suppresses that actor's cones and preserves the moving ship's exhaust. Off restores the two rings. Both settings were verified at Original and 120 FPS in the USA candidate.
+[Issue and related engine-cone history](../development/issues/ship-boosters-stay-in-place.md).
 
 ### N64-002: Texture wash over the Goldwood starting bridge (NTSC)
 

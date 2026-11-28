@@ -8,6 +8,21 @@
 #include <cstdio>
 #include <cstdlib>
 namespace jfg::boot::native::detail {
+namespace {
+class AudioDeviceLock final {
+public:
+  explicit AudioDeviceLock(SDL_AudioDeviceID device) noexcept : device_(device) {
+    if (device_) SDL_LockAudioDevice(device_);
+  }
+  ~AudioDeviceLock() { if (device_) SDL_UnlockAudioDevice(device_); }
+  AudioDeviceLock(const AudioDeviceLock&) = delete;
+  AudioDeviceLock& operator=(const AudioDeviceLock&) = delete;
+
+private:
+  SDL_AudioDeviceID device_;
+};
+}
+
 HostAudioDevice::~HostAudioDevice() { close(); }
 
 void HostAudioDevice::set_gameplay_trace(GameplayTrace *trace) noexcept {
@@ -16,6 +31,10 @@ void HostAudioDevice::set_gameplay_trace(GameplayTrace *trace) noexcept {
 
 void HostAudioDevice::frontend_pause(bool paused) noexcept {
   frontend_paused_ = paused;
+  if (clocked_playback_ && device_) {
+    const AudioDeviceLock lock(device_);
+    playout_.restart_clock();
+  }
   latency_recovery_.reset();
   if (device_ != 0U && device_playing_)
     SDL_PauseAudioDevice(device_, paused ? 1 : 0);
@@ -38,7 +57,7 @@ bool HostAudioDevice::configure_capture(const std::string &path) {
     return false;
   capture_started_ = std::chrono::steady_clock::now();
   capture_events_ << "wall_us,event,queued_bytes,total_queued_bytes,"
-                     "consumed_bytes,vi,steady_us\n";
+                     "consumed_bytes,vi,steady_us,delivered_frames,missing_frames,stretched_frames\n";
   return true;
 }
 
@@ -71,10 +90,17 @@ bool HostAudioDevice::queue(const std::uint8_t *const rdram,
     if (!capture_pcm_)
       return false;
   }
-  master_volume_.apply(converted_);
-  if (device_ != 0U && SDL_QueueAudio(device_, converted_.data(), length) != 0)
-    return false;
-  recovery_pcm_.append(converted_);
+  if (clocked_playback_ && device_) {
+    const double now = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const AudioDeviceLock lock(device_);
+    playout_.push(converted_, now);
+  } else {
+    master_volume_.apply(converted_);
+    if (device_ && SDL_QueueAudio(device_, converted_.data(), length) != 0)
+      return false;
+    recovery_pcm_.append(converted_);
+  }
   ++submitted_buffers_;
   queued_bytes_ += length;
   emulated_dma_lengths_.push_back(length);
@@ -106,7 +132,13 @@ void HostAudioDevice::service(unsigned nominal_vi_rate,
     advance_emulated_dma(nominal_vi_rate);
   update_metrics();
   update_playback_state();
-  while (throttle && device_playing_ && current_queued_bytes_ > pacing_bytes_) {
+  // If the guest catches up after a long stall, bound the number of real
+  // input samples waiting ahead of the listener. Service the window again
+  // after one retrace even if the endpoint is removed while playing.
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(17);
+  const bool pace_playout = clocked_playback_ && device_ && nominal_vi_rate && !frontend_paused_;
+  while (device_playing_ && current_queued_bytes_ > pacing_bytes_ &&
+         (throttle || (pace_playout && std::chrono::steady_clock::now() < until))) {
     SDL_Delay(1U);
     update_metrics();
     update_playback_state();
@@ -121,6 +153,7 @@ void HostAudioDevice::service(unsigned nominal_vi_rate,
 
 bool HostAudioDevice::recover_latency(
     bool eligible, std::chrono::steady_clock::time_point observation) {
+  if (clocked_playback_ && device_) return true;
   // service()/queue() supplied the same snapshot used by normal demand.
   // Do not add another SDL poll (or move that demand decision) on a healthy
   // queue. Re-query only after pausing for an actual recovery below.
@@ -191,14 +224,15 @@ bool HostAudioDevice::capturing_pcm() const noexcept {
 }
 
 void HostAudioDevice::finish_capture() noexcept {
+  if (clocked_playback_ && device_) capture_event("finish");
   capture_pcm_.finish();
   capture_events_.finish();
 }
 
 void HostAudioDevice::close() noexcept {
   if (device_ != 0U) {
-    update_metrics();
     SDL_PauseAudioDevice(device_, 1);
+    update_metrics();
     SDL_CloseAudioDevice(device_);
     device_ = 0U;
   }
@@ -260,9 +294,17 @@ void HostAudioDevice::refresh_volume(const std::uint32_t frequency) {
   if (!text)
     return;
   if (const auto settings = jfg::audio::parse_volume(*text)) {
+    const AudioDeviceLock lock(clocked_playback_ ? device_ : 0U);
     master_volume_.configure(*settings, frequency, !volume_received_);
     volume_received_ = true;
   }
+}
+
+void SDLCALL HostAudioDevice::render_clocked(void* context, Uint8* data, int length) noexcept {
+  auto& self = *static_cast<HostAudioDevice*>(context);
+  std::span<std::uint8_t> pcm(data, static_cast<std::size_t>(length));
+  self.playout_.read(pcm);
+  self.master_volume_.apply(pcm);
 }
 
 bool HostAudioDevice::initialize(const std::uint32_t frequency) {
@@ -273,6 +315,14 @@ bool HostAudioDevice::initialize(const std::uint32_t frequency) {
   desired.format = AUDIO_S16SYS;
   desired.channels = 2U;
   desired.samples = 256U;
+  if (clocked_playback_) {
+    // Play out latency left by earlier stretches: start above the 160 ms
+    // startup cushion plus one 33 ms source packet, stop 10 ms above it, so
+    // the ordinary packet cadence never re-triggers (AUDIT-20261124 A1).
+    playout_.configure(frequency, 0.21, 0.17);
+    desired.callback = render_clocked;
+    desired.userdata = this;
+  }
   SDL_AudioSpec obtained{};
   device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
   if (device_ == 0U || obtained.freq != desired.freq ||
@@ -293,9 +343,10 @@ bool HostAudioDevice::initialize(const std::uint32_t frequency) {
   recovery_pcm_.configure(frequency);
   // Give the first renderer/shader work a generous cushion, then keep normal
   // host latency bounded independently of the emulated AI DMA clock.
-  prebuffer_bytes_ = frequency_ * 4U / 10U;
-  resume_bytes_ = frequency_ * 4U / 10U;
-  pacing_bytes_ = frequency_ * 4U / 5U;
+  const bool clocked_device = clocked_playback_ && device_;
+  prebuffer_bytes_ = frequency_ * 4U * (clocked_device ? 16U : 10U) / 100U;
+  resume_bytes_ = prebuffer_bytes_;
+  pacing_bytes_ = frequency_ * 4U * (clocked_device ? 24U : 20U) / 100U;
   overrun_bytes_ = frequency_ * 4U * 2U;
   initialized_ = true;
   return true;
@@ -326,18 +377,31 @@ void HostAudioDevice::update_metrics() noexcept {
                           : 0U;
     return;
   }
-  current_queued_bytes_ = SDL_GetQueuedAudioSize(device_);
-  const auto retained = queued_bytes_ - discarded_bytes_;
-  consumed_bytes_ =
-      retained >= current_queued_bytes_ ? retained - current_queued_bytes_ : 0U;
-  if (device_playing_ && current_queued_bytes_ == 0U) {
-    if (!empty_episode_) {
-      ++underruns_;
-      empty_episode_ = true;
+  if (clocked_playback_) {
+    {
+      const AudioDeviceLock lock(device_);
+      playback_stats_ = playout_.statistics();
+    }
+    current_queued_bytes_ = playback_stats_.buffered * 4U;
+    consumed_bytes_ = playback_stats_.consumed * 4U;
+    if (underruns_ != playback_stats_.underruns) {
+      underruns_ = playback_stats_.underruns;
       capture_event("underrun");
     }
-  } else if (current_queued_bytes_ != 0U) {
-    empty_episode_ = false;
+  } else {
+    current_queued_bytes_ = SDL_GetQueuedAudioSize(device_);
+    const auto retained = queued_bytes_ - discarded_bytes_;
+    consumed_bytes_ =
+        retained >= current_queued_bytes_ ? retained - current_queued_bytes_ : 0U;
+    if (device_playing_ && current_queued_bytes_ == 0U) {
+      if (!empty_episode_) {
+        ++underruns_;
+        empty_episode_ = true;
+        capture_event("underrun");
+      }
+    } else if (current_queued_bytes_ != 0U) {
+      empty_episode_ = false;
+    }
   }
   if (current_queued_bytes_ > overrun_bytes_) {
     if (!overrun_episode_) {
@@ -355,12 +419,16 @@ void HostAudioDevice::update_playback_state() noexcept {
       started_ = true;
     return;
   }
-  if (!started_ && !renderer_ready_)
+  if (frontend_paused_ || (!started_ && !renderer_ready_))
     return;
+  // Once started, the callback owns starvation and recovery. Keep requesting
+  // audio even during an empty interval so every missing frame is counted.
+  if (clocked_playback_ && device_playing_) return;
   switch (jfg::audio::playback_buffer_action(started_, device_playing_,
                                              current_queued_bytes_,
                                              prebuffer_bytes_, resume_bytes_)) {
   case jfg::audio::PlaybackBufferAction::start:
+    if (clocked_playback_) playout_.restart_clock(); // The device is paused.
     SDL_PauseAudioDevice(device_, 0);
     started_ = true;
     device_playing_ = true;
@@ -401,8 +469,8 @@ void HostAudioDevice::capture_event(const char *event) noexcept {
                   << (capture_vi_ ? *capture_vi_ : 0U) << ','
                   << std::chrono::duration_cast<std::chrono::microseconds>(
                          std::chrono::steady_clock::now().time_since_epoch())
-                         .count()
-                  << '\n';
+                         .count() << ',' << playback_stats_.delivered << ','
+                  << playback_stats_.missing << ',' << playback_stats_.stretched << '\n';
 }
 
 void HostAudioDevice::advance_emulated_dma(unsigned nominal_vi_rate) noexcept {

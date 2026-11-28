@@ -282,6 +282,7 @@ class ContinuationTests(unittest.TestCase):
             'reason': 'Independent synthetic proof', 'metric': {'name': 'selected-update-prefix', 'value': 3}})
         self.finish('a')
         before = {t: self.rows(t) for t in OLD_TABLES}
+        self.store.connection.execute('DROP TABLE problem_renewals')
         self.store.connection.execute('DROP TABLE problem_continuations')
         self.store.connection.execute('PRAGMA user_version=2')
         self.store.close()
@@ -294,7 +295,7 @@ class ContinuationTests(unittest.TestCase):
         self.job('a'); self.job('b')
         self.finish('a', passed=True, grade=False); self.finish('b', grade=False)
         before = {t: self.rows(t) for t in ('jobs', 'attempts', 'resource_locks')}
-        for table in ('problem_continuations', 'problem_credits', 'problem_runs', 'problem_jobs',
+        for table in ('problem_renewals', 'problem_continuations', 'problem_credits', 'problem_runs', 'problem_jobs',
                       'investigations', 'guard_meta', 'guard_denials'):
             self.store.connection.execute('DROP TABLE '+table)
         self.store.connection.execute('PRAGMA user_version=1')

@@ -1,7 +1,8 @@
 #pragma once
 #include "jfg/renderer/weapon_shortcut_hud.hpp"
 #include "jfg/renderer/game_layout.hpp"
-#include "jfg/renderer/graphics_api.hpp"
+#include "jfg/renderer/video_settings.hpp"
+#include "jfg/renderer/presentation_cadence.hpp"
 
 #include "jfg/renderer/daynight_fog.hpp"
 #include <array>
@@ -49,6 +50,7 @@ enum class Rt64MemoryLayout {
 };
 
 struct Rt64ViRegisters {
+    bool operator==(const Rt64ViRegisters&) const noexcept = default;
     std::uint32_t status = 0U;
     std::uint32_t origin = 0U;
     std::uint32_t width = 0U;
@@ -177,6 +179,7 @@ struct Rt64GraphicsDiagnostics {
     std::size_t vertices_finite = 0U;
     std::size_t vertices_in_clip = 0U;
     std::size_t triangle_batches = 0U;
+    std::size_t triangles_submitted = 0U;
     std::size_t triangles_drawn = 0U;
     std::size_t dma_display_lists = 0U;
     std::uint32_t color_image_address = 0U;
@@ -248,6 +251,9 @@ public:
         const Rt64ShellConfiguration& configuration,
         Rt64ShellError& error) noexcept;
 
+    // Called by the graphics submission owner between completed tasks.
+    void set_presentation(const VideoSettings& previous, const VideoSettings& next);
+    [[nodiscard]] GraphicsApi active_graphics_api() const noexcept;
     [[nodiscard]] Rt64ShellError submit(
         const Rt64GraphicsTask& task) noexcept;
     [[nodiscard]] Rt64ShellError replace_rdram_snapshot(
@@ -261,6 +267,8 @@ public:
     [[nodiscard]] Rt64ShellError copy_private_rdram_snapshot(
         std::span<std::byte> rdram,
         Rt64MemoryLayout layout) const noexcept;
+    // Retain renderer output privately until the guest DP completion event.
+    [[nodiscard]] Rt64ShellError stage_cpu_writeback() noexcept;
     [[nodiscard]] Rt64ShellError commit_cpu_writeback(
         std::span<const std::byte> submitted, std::span<std::byte> live) noexcept;
     // Query on the same frontend thread as submit/present. This follows RT64's
@@ -268,7 +276,8 @@ public:
     [[nodiscard]] bool has_color_framebuffer(std::uint32_t address) const noexcept;
     // Optional live CPU memory is imported only for this VI's framebuffer.
     [[nodiscard]] Rt64ShellError present(bool capture_frame = true,
-        std::span<const std::byte> cpu_rdram = {}) noexcept;
+        std::span<const std::byte> cpu_rdram = {}, bool device_field = false,
+        PresentationFieldTime field_time = {}) noexcept;
     [[nodiscard]] bool developer_debugger_available() const noexcept;
     [[nodiscard]] std::size_t last_command_count() const noexcept;
     [[nodiscard]] Rt64GraphicsDiagnostics last_graphics_diagnostics()
@@ -283,6 +292,7 @@ public:
     [[nodiscard]] Rt64FrameView last_presented_frame() const noexcept;
 
 private:
+    void wait_for_submitted_frames();
     struct Impl;
     explicit Rt64Shell(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;

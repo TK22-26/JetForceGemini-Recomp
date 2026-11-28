@@ -5,8 +5,7 @@
 #include <optional>
 namespace jfg {
 // Preserve native table samples while interpolating the low four angle bits.
-// Higher-refresh camera presentation needs finer angles than the original
-// lookup; Original presentation retains the exact native result.
+// The native bug setting controls this correction at every frame rate.
 // Reflect the interpolated sample within each quadrant.
 // The caller preserves guest fenv and limits this to camera matrix builders.
 template<class Read>
@@ -23,9 +22,9 @@ std::optional<float> camera_precision_sine(std::uint32_t angle, Read&& read) {
   }
   return (angle&0x8000U)?-result:result;
 }
-inline bool camera_precision_call(const RendererGameLayout& layout,bool interpolated, std::uint32_t target,std::uint32_t caller,
+inline bool camera_precision_call(const RendererGameLayout& layout,bool enabled, std::uint32_t target,std::uint32_t caller,
     std::uint32_t transform,std::uint32_t destination) {
-  if(!interpolated || transform!=layout.camera_transform)return false;
+  if(!enabled || transform!=layout.camera_transform)return false;
   const auto contains=[caller](const auto& sites){for(auto site:sites)if(site==caller)return true;return false;};
   if(destination==layout.view_matrix) {
     if(target==layout.sine)return contains(layout.ypr_sine);

@@ -1,6 +1,8 @@
 // Included inside Ui, which owns the launcher document and its controller polling.
   static constexpr std::array<const char*, 4> overlayTabs{"video", "audio", "controllers", "help"};
   FrontendVideoApply applyOverlayVideo;
+  std::function<bool(bool)> applyOriginalBugFixes;
+  bool originalBugFixes = true;
   jfg::frontend::VideoDialogSettings overlayVideo{};
   std::string overlayVideoNotice;
   bool combined = false, confirmQuit = false, videoLoaded = false;
@@ -57,8 +59,9 @@
     if (page == "video") {
       const auto settings = jfg::load_video_settings(profile / "video.ini");
       videoLoaded = settings.has_value();
-      overlayVideoNotice = videoLoaded ? "Renderer and frame-rate changes take effect on the next launch." : "Could not read video.ini.";
+      overlayVideoNotice = videoLoaded ? "" : "Could not read video.ini.";
       if (settings) overlayVideo.rendering = *settings;
+      originalBugFixes = jfg::load_original_bug_fixes(profile).value_or(true);
       overlayVideo.fullscreen = state.fullscreen;
       overlayVideo.pause_inactive = state.pauseInactive;
       overlayVideo.window_size = 0;
@@ -115,7 +118,7 @@
 
     section("Rendering");
     constexpr const char* apis[]{"Automatic", "Direct3D 12", "Vulkan"};
-    row("api", "Graphics API", apis[static_cast<unsigned>(v.graphics_api)], "Choose the renderer for the next launch. Automatic selects a compatible renderer.");
+    row("api", "Graphics API", apis[static_cast<unsigned>(v.graphics_api)], "Switch graphics devices while keeping your place in the game. Automatic selects a compatible renderer.");
     row("vsync", "VSync", on(v.vsync), "Synchronize frames with the display to prevent tearing.");
     constexpr const char* blur[]{"Off", "Reduced", "Original"};
     row("blur", "Motion blur", blur[static_cast<unsigned>(v.blur)], "Choose how much of the original motion trail is visible.");
@@ -131,6 +134,7 @@
     row("detail", "Actor detail", overlayVideo.actor_lod == jfg::ActorLod::high ? "High" : "Original", "High keeps characters at full detail in the distance.");
     row("shadows", "Shadows", overlayVideo.shadows == jfg::ShadowQuality::enhanced ? "Enhanced" : "Original", "Enhanced uses detailed, animated character shadows.");
     row("weapons", "Controller weapon shortcuts", on(v.weapon_shortcuts), "Show assigned weapons around a D-pad below the ammo panel when using a controller.");
+    row("bug-fixes", "Fix native N64 bugs", on(originalBugFixes), "Correct original game bugs in music, cameras and visual effects.");
     return settingsColumns(rows);
   }
   std::string overlayAudioHtml() {
@@ -140,6 +144,15 @@
   }
   void changeOverlayVideo(std::string id, int direction, int value = 0) {
     if (!videoLoaded) return;
+    if (id == "ov-bug-fixes") {
+      if (applyOriginalBugFixes && applyOriginalBugFixes(!originalBugFixes)) {
+        originalBugFixes = !originalBugFixes;
+        overlayVideoNotice.clear();
+      } else overlayVideoNotice = "Could not save the native bug setting.";
+      modal("video");
+      revealPadFocus(el(id.c_str()));
+      return;
+    }
     auto next = overlayVideo;
     auto& v = next.rendering;
     const auto cycle = [direction](auto field) {
@@ -170,7 +183,7 @@
       const auto lastSize = overlayVideo.window_size;
       overlayVideo = next;
       if (id != "ov-size") overlayVideo.window_size = lastSize;
-      overlayVideoNotice = "Renderer and frame-rate changes take effect on the next launch.";
+      overlayVideoNotice = u8(error);
       if (id == "ov-fps" || id == "ov-fog") {
         label(("ov-value-" + id.substr(3)).c_str(), id == "ov-fps" ? std::to_string(v.fps) : std::to_string(v.fog_percent) + "%");
         return; // Keep the live slider while the mouse is dragging it.

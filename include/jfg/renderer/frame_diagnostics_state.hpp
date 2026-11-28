@@ -10,14 +10,14 @@ inline std::uint64_t frame_clock_us() noexcept {
 // Registered before observation starts, cleared after the present queue joins.
 // draw and presented run on the same present thread; the writer only sees samples.
 struct FramePresentationObserver {
-    virtual void presented(std::uint64_t time_us) noexcept = 0;
+    virtual void presented(std::uint64_t time_us, unsigned target, bool vsync) noexcept = 0;
     virtual void finish() noexcept {}
 };
 struct FrameDiagnosticState {
     std::atomic<FramePresentationObserver*> observer{nullptr};
-    void presented() noexcept {
+    void presented(unsigned target, bool vsync) noexcept {
         if (auto* sink = observer.load(std::memory_order_acquire))
-            sink->presented(frame_clock_us());
+            sink->presented(frame_clock_us(), target, vsync);
     }
 
     void finish() noexcept {

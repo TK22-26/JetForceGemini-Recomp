@@ -101,11 +101,40 @@ target_include_directories(jfg_mi_interrupt_mask_tests PRIVATE "${PROJECT_SOURCE
 target_compile_features(jfg_mi_interrupt_mask_tests PRIVATE cxx_std_20)
 jfg_set_project_warnings(jfg_mi_interrupt_mask_tests)
 add_test(NAME jfg.mi_interrupt_mask COMMAND jfg_mi_interrupt_mask_tests)
+
+add_executable(jfg_x64_memory_move_tests boot/x64_memory_move_tests.cpp)
+target_include_directories(jfg_x64_memory_move_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_compile_features(jfg_x64_memory_move_tests PRIVATE cxx_std_20)
+jfg_set_project_warnings(jfg_x64_memory_move_tests)
+add_test(NAME jfg.x64_memory_move COMMAND jfg_x64_memory_move_tests)
 add_executable(jfg_sp_status_tests boot/sp_status_tests.cpp)
 target_include_directories(jfg_sp_status_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(jfg_sp_status_tests PRIVATE cxx_std_20)
 jfg_set_project_warnings(jfg_sp_status_tests)
 add_test(NAME jfg.sp_status COMMAND jfg_sp_status_tests)
+
+if(TARGET jfg_original_rsp)
+    add_executable(jfg_original_rsp_clock_tests boot/original_rsp_clock_tests.cpp)
+    target_compile_features(jfg_original_rsp_clock_tests PRIVATE cxx_std_20)
+    target_link_libraries(jfg_original_rsp_clock_tests PRIVATE jfg_original_rsp)
+    jfg_set_project_warnings(jfg_original_rsp_clock_tests)
+    add_test(NAME jfg.original_rsp_clock COMMAND jfg_original_rsp_clock_tests)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(rsp_fixture "${CMAKE_CURRENT_BINARY_DIR}/rsp-block-fixture.bin")
+    set(rsp_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/rsp-block-kernels")
+    add_custom_command(OUTPUT "${rsp_fixture}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/boot/make_rsp_block_fixture.py" "${rsp_fixture}"
+        DEPENDS boot/make_rsp_block_fixture.py VERBATIM)
+    jfg_compile_rsp_program(rsp_test_header "${rsp_fixture}" "${rsp_fixture_dir}")
+    add_executable(jfg_rsp_native_block_tests boot/rsp_native_block_tests.c boot/rsp_native_test_kernels.c "${rsp_test_header}")
+    target_link_libraries(jfg_rsp_native_block_tests PRIVATE jfg_original_rsp)
+    target_include_directories(jfg_rsp_native_block_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/boot/rcp"
+        "${rsp_fixture_dir}" ${rsp_includes})
+    target_compile_definitions(jfg_rsp_native_block_tests PRIVATE ${rsp_definitions})
+    add_test(NAME jfg.rsp_native_codegen_programs COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/boot/rsp_native_codegen_programs.py" $<TARGET_FILE:jfg_rsp_native_codegen>)
+    add_test(NAME jfg.rsp_native_block COMMAND jfg_rsp_native_block_tests "${rsp_fixture}")
+endif()
 add_executable(jfg_point_probe_tests boot/point_probe_tests.cpp)
 target_include_directories(jfg_point_probe_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(jfg_point_probe_tests PRIVATE cxx_std_20)
@@ -704,6 +733,12 @@ target_include_directories(jfg_latency_recovery_tests PRIVATE "${PROJECT_SOURCE_
 target_compile_features(jfg_latency_recovery_tests PRIVATE cxx_std_20)
 jfg_set_project_warnings(jfg_latency_recovery_tests)
 add_test(NAME jfg.latency_recovery COMMAND jfg_latency_recovery_tests)
+
+add_executable(jfg_clocked_playback_tests platform/clocked_playback_tests.cpp)
+target_include_directories(jfg_clocked_playback_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_compile_features(jfg_clocked_playback_tests PRIVATE cxx_std_20)
+jfg_set_project_warnings(jfg_clocked_playback_tests)
+add_test(NAME jfg.clocked_playback COMMAND jfg_clocked_playback_tests)
 
 add_executable(jfg_flying_motion_tests runtime/flying_motion_tests.cpp)
 target_include_directories(jfg_flying_motion_tests PRIVATE "../include")

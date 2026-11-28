@@ -28,6 +28,8 @@ ledger. Guard-disabled tests use isolated fixture ledgers only.
 attach a fresh job to an eligible completed attempt while the same investigation
 still has allowance. They do not reopen shelved investigations or erase charges.
 
+A maintainer can issue an [owner-authorized single-run renewal](../planning/autonomy-progress-guard.md#owner-authorized-single-run-renewal) for one named job after shelving. The original approval deadline covers queue time as well as execution.
+
 ## Execution model
 
 - `job_store.py`: immutable job specifications, dependency checks, resource

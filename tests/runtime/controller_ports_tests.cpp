@@ -11,6 +11,12 @@ static void check(bool ok) {
   }
 }
 int main() {
+  // Press and release within one original SI transaction retains one edge.
+  check(jfg::buttons_at_controller_read(0x4000,0,0)==0x4000);
+  check(jfg::buttons_at_controller_read(0x4000,0,0x4000)==0);
+  check(jfg::buttons_at_controller_read(0,0x8000,0)==0x8000);
+  check(jfg::buttons_at_controller_read(0xC000,0x8000,0x4000)==0x8000);
+
   jfg::LauncherMenuChord chord;
   jfg::StandardControllerSample pad;
   auto chordSample = [&](bool back, bool start) {

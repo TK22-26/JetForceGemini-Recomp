@@ -1,0 +1,880 @@
+{
+  "game": "Jet Force Gemini (USA), Swamp bog, room 118",
+  "clock_hz": {
+    "n64_count": 46875000,
+    "rsp": 62500000
+  },
+  "first_window_intervals": 160,
+  "physical_workload": {
+    "rows": 1144,
+    "frames": 1145,
+    "usb_read_errors": 0,
+    "missing_published_records": 0,
+    "stage_gaps": 0,
+    "first_window": {
+      "interval_ms": [
+        66.8597,
+        66.8599,
+        66.8365,
+        66.8803
+      ],
+      "before_sync_ms": [
+        56.5715,
+        56.4768,
+        51.2776,
+        60.7629
+      ],
+      "in_sync_ms": [
+        10.2882,
+        10.3918,
+        6.1049,
+        15.574
+      ],
+      "during_wait_ms": [
+        16.2098,
+        15.7164,
+        12.1068,
+        30.4225
+      ],
+      "before_wait_ms": [
+        34.1691,
+        34.3837,
+        26.912,
+        38.8379
+      ],
+      "wait_exit_to_sync_ms": [
+        6.1926,
+        6.3489,
+        0.2645,
+        7.4999
+      ],
+      "gfx_segment_ms": [
+        45.4966,
+        45.3656,
+        43.7966,
+        46.5967
+      ],
+      "audio_segment_ms": [
+        4.6541,
+        4.6962,
+        4.0525,
+        5.7817
+      ],
+      "since_dp_ms": [
+        1.321,
+        1.1383,
+        1.1364,
+        4.686
+      ],
+      "wait_enter_to_last_dp_ms": [
+        14.8888,
+        14.4292,
+        10.6352,
+        26.7476
+      ],
+      "sync_queue": {
+        "3": 160,
+        "4": 1
+      },
+      "wait_queue": {
+        "2147483648": 161
+      },
+      "anomalies": {
+        "1": 161
+      },
+      "gfx_raw_size": {
+        "27": 161
+      },
+      "VI_histogram": {
+        "4": 160
+      },
+      "handled_high_low": [
+        801,
+        320
+      ],
+      "submitted_high_low": [
+        481,
+        320
+      ],
+      "seq": [
+        1,
+        161
+      ]
+    },
+    "last_window": {
+      "interval_ms": [
+        66.8599,
+        66.8599,
+        66.846,
+        66.8699
+      ],
+      "before_sync_ms": [
+        54.7661,
+        54.2532,
+        52.6817,
+        60.072
+      ],
+      "in_sync_ms": [
+        12.0937,
+        12.6077,
+        6.7946,
+        14.1756
+      ],
+      "during_wait_ms": [
+        2.7429,
+        2.4968,
+        2.3327,
+        4.3302
+      ],
+      "before_wait_ms": [
+        48.9264,
+        48.8698,
+        45.3488,
+        54.4473
+      ],
+      "wait_exit_to_sync_ms": [
+        3.0969,
+        3.0977,
+        2.7732,
+        3.7782
+      ],
+      "gfx_segment_ms": [
+        42.7174,
+        42.7783,
+        41.8637,
+        43.1604
+      ],
+      "audio_segment_ms": [
+        6.447,
+        6.2584,
+        4.7793,
+        9.6274
+      ],
+      "since_dp_ms": [
+        1.1858,
+        1.1599,
+        1.1381,
+        1.2775
+      ],
+      "wait_enter_to_last_dp_ms": [
+        1.5571,
+        1.3381,
+        1.1885,
+        3.1612
+      ],
+      "sync_queue": {
+        "3": 161
+      },
+      "wait_queue": {
+        "2147483649": 98,
+        "2147483648": 63
+      },
+      "anomalies": {
+        "1": 161
+      },
+      "gfx_raw_size": {
+        "27": 161
+      },
+      "VI_histogram": {
+        "4": 160
+      },
+      "handled_high_low": [
+        800,
+        320
+      ],
+      "submitted_high_low": [
+        480,
+        320
+      ],
+      "seq": [
+        984,
+        1144
+      ]
+    }
+  },
+  "native": {
+    "work-stock": {
+      "intervals": 160,
+      "guest_mean_ms": 33.42148,
+      "wall_mean_ms": 33.42147875,
+      "vi_histogram": {
+        "2": 160
+      },
+      "gfx_wait_ms": 1.68894,
+      "graphics_start_to_handler_ms": 7.16294,
+      "rsp_handlers": 480,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "work-reference": {
+      "intervals": 160,
+      "guest_mean_ms": 49.62386,
+      "wall_mean_ms": 49.617455,
+      "vi_histogram": {
+        "3": 155,
+        "2": 5
+      },
+      "gfx_wait_ms": 3.28976,
+      "graphics_start_to_handler_ms": 0.11289,
+      "rsp_handlers": 557,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "original-device-replay": {
+      "intervals": 160,
+      "guest_mean_ms": 50.14538,
+      "wall_mean_ms": 146.89372,
+      "vi_histogram": {
+        "3": 160
+      },
+      "gfx_wait_ms": 6.61754,
+      "graphics_start_to_handler_ms": 31.96188,
+      "rsp_handlers": 675,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "recorded-graphics-completion": {
+      "intervals": 160,
+      "guest_mean_ms": 66.86043,
+      "wall_mean_ms": 174.65284,
+      "vi_histogram": {
+        "4": 160
+      },
+      "gfx_wait_ms": 18.22003,
+      "graphics_start_to_handler_ms": 31.91692,
+      "rsp_handlers": 800,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "recorded-dp-owner-120": {
+      "intervals": 160,
+      "guest_mean_ms": 66.86043,
+      "wall_mean_ms": 177.3460375,
+      "vi_histogram": {
+        "4": 160
+      },
+      "gfx_wait_ms": 18.22016,
+      "graphics_start_to_handler_ms": 31.96991,
+      "rsp_handlers": 800,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "fast-oracle-host": {
+      "intervals": 160,
+      "guest_mean_ms": 66.84975,
+      "wall_mean_ms": 66.849748125,
+      "vi_histogram": {
+        "4": 160
+      },
+      "gfx_wait_ms": 38.89358,
+      "graphics_start_to_handler_ms": 6.77125,
+      "rsp_handlers": 640,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "fast-oracle-reference": {
+      "intervals": 160,
+      "guest_mean_ms": 66.86046,
+      "wall_mean_ms": 66.8600275,
+      "vi_histogram": {
+        "4": 160
+      },
+      "gfx_wait_ms": 21.77091,
+      "graphics_start_to_handler_ms": 0.10817,
+      "rsp_handlers": 640,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "span-backpressure-upper": {
+      "intervals": 160,
+      "guest_mean_ms": 50.35424,
+      "wall_mean_ms": 189.438696875,
+      "vi_histogram": {
+        "4": 2,
+        "3": 158
+      },
+      "gfx_wait_ms": 9.9192,
+      "graphics_start_to_handler_ms": 36.5483,
+      "rsp_handlers": 722,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "jit-original-devices": {
+      "intervals": 160,
+      "guest_mean_ms": 50.14538,
+      "wall_mean_ms": 50.728655,
+      "vi_histogram": {
+        "3": 160
+      },
+      "gfx_wait_ms": 6.60689,
+      "graphics_start_to_handler_ms": 31.95077,
+      "rsp_handlers": 675,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "realtime_original_microcode_with_recorded_dp_at_120": {
+      "intervals": 160,
+      "guest_mean_ms": 66.86043,
+      "wall_mean_ms": 67.425164375,
+      "vi_histogram": {
+        "4": 160
+      },
+      "gfx_wait_ms": 18.21999,
+      "graphics_start_to_handler_ms": 31.94976,
+      "rsp_handlers": 800,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    },
+    "span_texture_and_buffer_registers": {
+      "intervals": 160,
+      "guest_mean_ms": 50.66862,
+      "wall_mean_ms": 186.185345625,
+      "vi_histogram": {
+        "4": 5,
+        "3": 155
+      },
+      "gfx_wait_ms": 10.60772,
+      "graphics_start_to_handler_ms": 37.22161,
+      "rsp_handlers": 723,
+      "dp_handlers": 320,
+      "pairing_errors": 0
+    }
+  },
+  "matched_ground_actors": [
+    {
+      "spawn_xz": [
+        976,
+        1021
+      ],
+      "console_s_30": 2.030609344,
+      "replayed_host_s_30": 2.0043199,
+      "console_vi_30": 121,
+      "replayed_vi_30": 120,
+      "matched_motion_samples_in_original_microcode_replay": 449,
+      "stock_original_s_30": 1.0010157,
+      "stock_120_s_30": 1.0150175,
+      "realtime_original_microcode_with_recorded_dp_wall_s_30": 2.0977917
+    },
+    {
+      "spawn_xz": [
+        730,
+        5
+      ],
+      "console_s_30": 2.005879808,
+      "replayed_host_s_30": 2.0035147,
+      "console_vi_30": 120,
+      "replayed_vi_30": 120,
+      "matched_motion_samples_in_original_microcode_replay": 479,
+      "stock_original_s_30": 0.9946017,
+      "stock_120_s_30": 1.0104559,
+      "realtime_original_microcode_with_recorded_dp_wall_s_30": 2.0385491
+    }
+  ],
+  "player": {
+    "matching_input_samples": 650,
+    "hardware": {
+      "first_three_seconds_xz": 665.9367546605993,
+      "third_second_xz": 243.11352572974687
+    },
+    "microcode_with_recorded_dp_at_120": {
+      "first_three_seconds_xz": 666.565011630546,
+      "third_second_xz": 243.53744094851123
+    },
+    "host_with_recorded_dp": {
+      "first_three_seconds_xz": 666.3376208666239,
+      "third_second_xz": 243.0336185464543,
+      "matching_controller_samples": 650,
+      "first_160_matching_consecutive_actor_vi_deltas": 149,
+      "position_difference_at_sample_650": 12.246654318340685
+    }
+  },
+  "limits": [
+    "The input for the recorded DP completion control is the scheduler handler timestamp from another boot at the same checkpoint.",
+    "Scheduler start-to-handler time includes CPU notification latency.",
+    "The 24-task co-simulation validation used a full-machine emulator.",
+    "The observed counter image reached the original-ROM emulator; see the issue record for its physical-capture status."
+  ],
+  "source_hashes": {
+    "physical-workload.json": "444d5d02480d8c65460da091540407d3b488862755ad183a0b0a21a11261a182",
+    "cosim-verified.json": "1aaec3389bb4a341032fef8e99aa5fdeb1009891eda52a464969a552bc6b000e",
+    "juno-exact-pad.json": "219cacb34a8f9bceee2e7ad3f6e3705423c6d59d8a64ee746958f8cabe4c0a8a",
+    "fast-oracle-host-result.json": "dbb723a3f8f7ccd9b2de74ea8ab2c9786c999cf579e172fed3270c8ef0cc56cf",
+    "room125-independent.json": "962185f265a6ebaa484743700582edc86940ed281d208b12d0d2ed2319423cfd",
+    "ground-gameplay-holdout.json": "16223b2249a38dcbcbda8feb39d0cd1c79684aec9960a30e2bba1803af214f84",
+    "realtime-device-oracle-120-result.json": "c193b34defd66efd22b46ce9eaaae4de064308d4c462ef975541884299e79a37",
+    "realtime-device-oracle-120-juno.json": "22a17474314bc37b33d7d82cf26034fa262417d6a7382be8a5678ac26d4d112f",
+    "texture-transfer-inventory.json": "b921d3ddd9285cf759cbc73f9dea3fe56c4dceaa04d73d3447bb2e5d2feb980c",
+    "active-console-late/summary.json": "485bb83a3ef977e502ee256f94fb6b8c4adccf5a83f44f02488042d51df5ad56",
+    "xbus-texture-latch-result.json": "ce923100f0c22e85b6df5e8fcd26d5d1cb302b67eac9f03105554308f7d74d71",
+    "two-screens-physical.json": "fb320196fa935afed97e425fffe60ab849d09b30feb37de45c1598dec6f1c1f5",
+    "two-screens-pause-workload-control.json": "075e78746a0e3062b5412bfafd51ede5ca75b172ab5a72e77ca9cded4c139404",
+    "two-screens-pause-jit-original-devices.json": "17ee2f66871cff130c0661353cfe00543aa18503df98b6b6c2c908284aa758ce",
+    "two-screens-pause-xbus-workload.json": "97a1c7606f625c3c73a548bf47f64c290390d0ef7ccb25393bebcc056aeea2a5",
+    "two-scene-physical-critical-path.json": "52abc13279cc25804132f64e959d21fd86ca0eca8655994f2c8e5d40a7709bc1",
+    "two-scene-geometry-aggregate.json": "163ce852f22b6fc87ccab45d24950de3a9bd7c3e403219a0f38792bbf3d901bd",
+    "attached-physical-timing.json": "ed898672adc19a5df8c38ea71c1774b795d6a84ed5f83c5289f280506ec936c2",
+    "matched-instrumentation-overhead.json": "b8b5e0733b845b8dbea8107442ef43503864d1e3eb8135ea81cf4f39b828c523"
+  },
+  "physical_later_same_boot": {
+    "intervals": 488,
+    "vi_histogram": {
+      "2": 488
+    },
+    "first_seq": 138090,
+    "last_seq": 138578,
+    "frame_modes": {
+      "16": 489
+    },
+    "last_graphics_raw_size": {
+      "346": 489
+    },
+    "read_errors": 2,
+    "mean_ms": {
+      "update": 33.429873836065575,
+      "before_wait": 4.905954098360656,
+      "graphics_wait": 21.054151650273223,
+      "after_wait": 0.12237014207650272,
+      "vi_sync": 7.347397945355191,
+      "graphics_start_to_handler": 22.95540760655738,
+      "audio_start_to_handler": 2.2321782732240436
+    },
+    "pairing_anomalies_at_boundaries": [
+      1,
+      1
+    ],
+    "missing_records_in_window": 0,
+    "monitoring_between_windows": false,
+    "visual_state_identified": false,
+    "target_reported_drops": 0,
+    "native_reproduction": "Start from the bog opened the Character pause screen. Final graphics descriptor 346 and one DP callback per update matched the later console sample. The console screen was unobserved.",
+    "second_attach": {
+      "errors": 0,
+      "rows": 364,
+      "frames": 364,
+      "intervals": 363,
+      "vi_histogram": {
+        "2": 363
+      },
+      "missing_records": 0,
+      "dropped_records": 0
+    }
+  },
+  "two_scene_controls": {
+    "physical": {
+      "27": {
+        "boot": 1253150701,
+        "room": 118,
+        "first_seq": 9,
+        "last_seq": 169,
+        "intervals": 160,
+        "vi_histogram": {
+          "4": 160
+        },
+        "mean_ms": {
+          "update": 66.8598536,
+          "before_wait": 34.30445506666667,
+          "graphics_wait": 16.038198533333333,
+          "after_wait": 6.2975836,
+          "vi_sync": 10.2196164,
+          "graphics_start_to_handler": 45.5348108,
+          "audio_start_to_handler": 4.617050133333334
+        },
+        "median_ms": {
+          "update": 66.85997866666666,
+          "before_wait": 34.38045866666667,
+          "graphics_wait": 15.722282666666667,
+          "after_wait": 6.339594666666667,
+          "vi_sync": 10.403136,
+          "graphics_start_to_handler": 45.382848,
+          "audio_start_to_handler": 4.540309333333333
+        },
+        "task_counts": {
+          "gfx_submissions": 481,
+          "audio_submissions": 320,
+          "rsp_handlers": 801,
+          "dp_handlers": 320
+        },
+        "raw_size": 27,
+        "queue_histogram": {
+          "3": 161
+        }
+      },
+      "346": {
+        "boot": 1253150701,
+        "room": 118,
+        "first_seq": 138098,
+        "last_seq": 138258,
+        "intervals": 160,
+        "vi_histogram": {
+          "2": 160
+        },
+        "mean_ms": {
+          "update": 33.42991093333333,
+          "before_wait": 4.90697,
+          "graphics_wait": 20.9948268,
+          "after_wait": 0.12241146666666666,
+          "vi_sync": 7.4057026666666665,
+          "graphics_start_to_handler": 22.90261466666667,
+          "audio_start_to_handler": 2.2264509333333335
+        },
+        "median_ms": {
+          "update": 33.42984533333333,
+          "before_wait": 4.902848,
+          "graphics_wait": 20.996117333333334,
+          "after_wait": 0.12248533333333333,
+          "vi_sync": 7.421504,
+          "graphics_start_to_handler": 22.863424,
+          "audio_start_to_handler": 2.2125226666666666
+        },
+        "task_counts": {
+          "gfx_submissions": 320,
+          "audio_submissions": 160,
+          "rsp_handlers": 480,
+          "dp_handlers": 160
+        },
+        "raw_size": 346,
+        "queue_histogram": {
+          "1": 161
+        }
+      }
+    },
+    "pause-workload-control": {
+      "27": {
+        "boot": 0,
+        "room": 118,
+        "first_seq": 1557,
+        "last_seq": 1717,
+        "intervals": 160,
+        "vi_histogram": {
+          "2": 160
+        },
+        "mean_ms": {
+          "update": 33.42230573333333,
+          "before_wait": 11.1228884,
+          "graphics_wait": 1.5565170666666666,
+          "after_wait": 0.46482613333333334,
+          "vi_sync": 20.278074133333334,
+          "graphics_start_to_handler": 6.7565256,
+          "audio_start_to_handler": 0.8819006666666667
+        },
+        "median_ms": {
+          "update": 33.41700266666667,
+          "before_wait": 10.696501333333334,
+          "graphics_wait": 1.4227946666666667,
+          "after_wait": 0.436192,
+          "vi_sync": 20.836042666666668,
+          "graphics_start_to_handler": 6.32,
+          "audio_start_to_handler": 0.8628586666666667
+        },
+        "task_counts": {
+          "gfx_submissions": 320,
+          "audio_submissions": 160,
+          "rsp_handlers": 480,
+          "dp_handlers": 320
+        },
+        "raw_size": 27,
+        "queue_histogram": {
+          "1": 14,
+          "0": 147
+        },
+        "wall_mean_ms": 33.422318125
+      },
+      "346": {
+        "boot": 0,
+        "room": 118,
+        "first_seq": 2332,
+        "last_seq": 2492,
+        "intervals": 160,
+        "vi_histogram": {
+          "2": 160
+        },
+        "mean_ms": {
+          "update": 33.430178133333335,
+          "before_wait": 3.809082666666667,
+          "graphics_wait": 0.0048669333333333335,
+          "after_wait": 0.0329412,
+          "vi_sync": 29.583287333333335,
+          "graphics_start_to_handler": 2.7025456,
+          "audio_start_to_handler": 1.0684678666666667
+        },
+        "median_ms": {
+          "update": 33.41776,
+          "before_wait": 3.6325013333333334,
+          "graphics_wait": 0.004608,
+          "after_wait": 0.031082666666666668,
+          "vi_sync": 29.764448,
+          "graphics_start_to_handler": 2.5458986666666665,
+          "audio_start_to_handler": 1.0387626666666667
+        },
+        "task_counts": {
+          "gfx_submissions": 160,
+          "audio_submissions": 160,
+          "rsp_handlers": 320,
+          "dp_handlers": 160
+        },
+        "raw_size": 346,
+        "queue_histogram": {
+          "0": 161
+        },
+        "wall_mean_ms": 33.43017625
+      }
+    },
+    "pause-jit-original-devices": {
+      "27": {
+        "boot": 0,
+        "room": 118,
+        "first_seq": 1557,
+        "last_seq": 1717,
+        "intervals": 160,
+        "vi_histogram": {
+          "3": 160
+        },
+        "mean_ms": {
+          "update": 50.1453452,
+          "before_wait": 32.219538,
+          "graphics_wait": 6.6132148,
+          "after_wait": 3.3251261333333333,
+          "vi_sync": 7.987466266666667,
+          "graphics_start_to_handler": 32.0040944,
+          "audio_start_to_handler": 3.1135253333333335
+        },
+        "median_ms": {
+          "update": 50.14779733333334,
+          "before_wait": 32.16488533333333,
+          "graphics_wait": 8.01744,
+          "after_wait": 3.3344533333333333,
+          "vi_sync": 7.873546666666667,
+          "graphics_start_to_handler": 31.983744,
+          "audio_start_to_handler": 3.043552
+        },
+        "task_counts": {
+          "gfx_submissions": 434,
+          "audio_submissions": 240,
+          "rsp_handlers": 674,
+          "dp_handlers": 320
+        },
+        "raw_size": 27,
+        "queue_histogram": {
+          "2": 161
+        },
+        "wall_mean_ms": 50.35977
+      },
+      "346": {
+        "boot": 0,
+        "room": 118,
+        "first_seq": 2289,
+        "last_seq": 2449,
+        "intervals": 160,
+        "vi_histogram": {
+          "2": 160
+        },
+        "mean_ms": {
+          "update": 33.43018226666667,
+          "before_wait": 9.266040666666667,
+          "graphics_wait": 2.5230168,
+          "after_wait": 0.10616106666666666,
+          "vi_sync": 21.534963733333335,
+          "graphics_start_to_handler": 8.4686184,
+          "audio_start_to_handler": 3.2250373333333333
+        },
+        "median_ms": {
+          "update": 33.43019733333333,
+          "before_wait": 9.230826666666667,
+          "graphics_wait": 2.5458986666666665,
+          "after_wait": 0.106144,
+          "vi_sync": 21.500981333333332,
+          "graphics_start_to_handler": 8.487648,
+          "audio_start_to_handler": 3.232032
+        },
+        "task_counts": {
+          "gfx_submissions": 160,
+          "audio_submissions": 160,
+          "rsp_handlers": 320,
+          "dp_handlers": 160
+        },
+        "raw_size": 346,
+        "queue_histogram": {
+          "0": 161
+        },
+        "wall_mean_ms": 33.43494375
+      }
+    },
+    "pause-xbus-workload": {
+      "27": {
+        "boot": 0,
+        "room": 118,
+        "first_seq": 1557,
+        "last_seq": 1717,
+        "intervals": 160,
+        "vi_histogram": {
+          "3": 157,
+          "4": 3
+        },
+        "mean_ms": {
+          "update": 50.459646666666664,
+          "before_wait": 32.29084906666667,
+          "graphics_wait": 10.264320266666667,
+          "after_wait": 3.3316044,
+          "vi_sync": 4.572872933333334,
+          "graphics_start_to_handler": 37.19051853333333,
+          "audio_start_to_handler": 3.1283590666666665
+        },
+        "median_ms": {
+          "update": 50.274304,
+          "before_wait": 32.39559466666667,
+          "graphics_wait": 10.431285333333333,
+          "after_wait": 3.336650666666667,
+          "vi_sync": 4.950666666666667,
+          "graphics_start_to_handler": 37.09889066666667,
+          "audio_start_to_handler": 3.52544
+        },
+        "task_counts": {
+          "gfx_submissions": 480,
+          "audio_submissions": 242,
+          "rsp_handlers": 721,
+          "dp_handlers": 320
+        },
+        "raw_size": 27,
+        "queue_histogram": {
+          "2": 158,
+          "3": 3
+        },
+        "wall_mean_ms": 186.134663125
+      },
+      "346": {
+        "boot": 0,
+        "room": 118,
+        "first_seq": 2289,
+        "last_seq": 2449,
+        "intervals": 160,
+        "vi_histogram": {
+          "2": 160
+        },
+        "mean_ms": {
+          "update": 33.4302232,
+          "before_wait": 9.242055866666666,
+          "graphics_wait": 7.4699688,
+          "after_wait": 0.10629093333333334,
+          "vi_sync": 16.6119076,
+          "graphics_start_to_handler": 13.362118666666667,
+          "audio_start_to_handler": 3.1829064
+        },
+        "median_ms": {
+          "update": 33.431008,
+          "before_wait": 9.230933333333333,
+          "graphics_wait": 7.4992426666666665,
+          "after_wait": 0.10653866666666667,
+          "vi_sync": 16.648256,
+          "graphics_start_to_handler": 13.377621333333334,
+          "audio_start_to_handler": 3.216661333333333
+        },
+        "task_counts": {
+          "gfx_submissions": 160,
+          "audio_submissions": 160,
+          "rsp_handlers": 320,
+          "dp_handlers": 160
+        },
+        "raw_size": 346,
+        "queue_histogram": {
+          "1": 161
+        },
+        "wall_mean_ms": 48.606774375
+      }
+    }
+  },
+  "physical_callback_timing": {
+    "encounter": {
+      "previous_sync_to_final_dp_handler_ms": {
+        "mean": 49.03261893333333,
+        "median": 48.72561066666667,
+        "min": 48.367808,
+        "max": 53.61538133333333
+      },
+      "dp_handler_to_wait_return_ms": {
+        "mean": 1.3100346666666667,
+        "median": 1.1381653333333333,
+        "min": 1.1364266666666667,
+        "max": 4.685994666666667
+      },
+      "wait_return_to_sync_enter_ms": {
+        "mean": 6.2975836,
+        "median": 6.339594666666667,
+        "min": 3.0034986666666668,
+        "max": 7.4998613333333335
+      }
+    },
+    "later_console_state": {
+      "previous_sync_to_final_dp_handler_ms": {
+        "mean": 25.816211066666668,
+        "median": 25.808181333333334,
+        "min": 25.229674666666668,
+        "max": 26.502037333333334
+      },
+      "dp_handler_to_wait_return_ms": {
+        "mean": 0.08558573333333333,
+        "median": 0.085824,
+        "min": 0.08002133333333333,
+        "max": 0.089024
+      },
+      "wait_return_to_sync_enter_ms": {
+        "mean": 0.12241146666666666,
+        "median": 0.12248533333333333,
+        "min": 0.11816533333333333,
+        "max": 0.12654933333333335
+      }
+    }
+  },
+  "geometry_counts": {
+    "pause-display-packets": {
+      "samples": 5,
+      "triangles": 574.2,
+      "packets": 1450.2,
+      "texture_bytes": 142560,
+      "texture_rects": 18,
+      "fill_rects": 1
+    },
+    "display-packets": {
+      "samples": 12,
+      "triangles": 2075.4166666666665,
+      "packets": 4522,
+      "texture_bytes": 529601.3333333334,
+      "texture_rects": 12.666666666666666,
+      "fill_rects": 14.666666666666666
+    }
+  },
+  "emulator_recorder_overhead": {
+    "same-route-frame-control": {
+      "first_seq": 1,
+      "last_seq": 160,
+      "intervals": 159,
+      "matching_per_update_vi_deltas": 159,
+      "vi_histogram": {
+        "3": 159
+      },
+      "total_vi": 477,
+      "mean_interval_ms": 50.14630587840671
+    },
+    "workload-emu-v2": {
+      "first_seq": 1,
+      "last_seq": 160,
+      "intervals": 159,
+      "matching_per_update_vi_deltas": 159,
+      "vi_histogram": {
+        "3": 159
+      },
+      "total_vi": 477,
+      "mean_interval_ms": 50.144203672955975
+    },
+    "task-counter-emu": {
+      "first_seq": 1,
+      "last_seq": 160,
+      "intervals": 159,
+      "matching_per_update_vi_deltas": 159,
+      "vi_histogram": {
+        "3": 159
+      },
+      "total_vi": 477,
+      "mean_interval_ms": 50.144491337526205
+    }
+  }
+}

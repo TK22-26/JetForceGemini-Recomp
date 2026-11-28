@@ -1,8 +1,25 @@
 # GH-050: [Playtest] With Modern Controls can't use trap items in Jeff's Arcade race
 
-Status: fixed in the local develop working tree; owner manually tested and approved USA, PAL and JP on November 8. Uncommitted and unreleased.
+Status: fix released in v1.5.0; owner manually tested and approved USA, PAL and JP on November 8. Approved reply posted and GitHub issue closed on November 9, with reopening offered if still broken.
 
 Source: [[Playtest] With Modern Controls can't use trap items in Jeff's Arcade race](https://github.com/TK22-26/JetForceGemini-Recomp/issues/50). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
+
+## Current resolution
+
+The original racing module ID and playable fixed-camera input corrections are
+released in [v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0).
+On November 9 the owner approved the reply and closure. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/50#issuecomment-6734807266)
+explains that configured Fire (RT or left click by default) deploys collected
+traps with Modern controls and records testing on USA, PAL and JP. GitHub closure
+was verified; the reporter was invited to comment if still broken, and the owner
+will reopen it.
+
+The prior regional owner acceptance retains its scope: it does not establish
+every trap, player, device or race mode individually. The earlier controlled oil
+fixture failure remains historical evidence, not a retrospective pass. No new
+gameplay verification occurred during this administrative update. Earlier local,
+unreleased and pending-approval statements below retain their historical context.
 
 ## Reported symptoms and reproduction
 

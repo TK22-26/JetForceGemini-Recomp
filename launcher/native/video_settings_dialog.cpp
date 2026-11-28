@@ -15,8 +15,8 @@
 
 namespace jfg::frontend {
 namespace {
-constexpr wchar_t restart_note[] =
-    L"Rendering changes apply the next time you start the game.";
+constexpr wchar_t apply_note[] =
+    L"Choose Apply to use these settings.";
 void selection(HWND window, int id, int value) {
   SendDlgItemMessageW(window, id, CB_SETCURSEL, static_cast<WPARAM>(value), 0);
 }
@@ -81,7 +81,7 @@ bool apply(HWND window, VideoDialogModel &model) {
   }
   model.settings = candidate;
   EnableWindow(GetDlgItem(window, IDC_VIDEO_APPLY), FALSE);
-  SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, restart_note);
+  SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, apply_note);
   return true;
 }
 INT_PTR CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
@@ -191,7 +191,7 @@ INT_PTR CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
                               fps);
       }
       EnableWindow(GetDlgItem(window, IDC_VIDEO_APPLY), TRUE);
-      SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, restart_note);
+      SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, apply_note);
       return TRUE;
     }
   }

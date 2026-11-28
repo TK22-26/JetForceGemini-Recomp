@@ -21,6 +21,8 @@ extern "C" {
  void bsp_fast(uint8_t*,recomp_context*);void split_fast(uint8_t*,recomp_context*);void line_fast(uint8_t*,recomp_context*);
  static bool fast_mode=false;int bsp_in_fallback();void bsp_configure(unsigned);void bsp_totals();
  void do_break(uint32_t pc){std::printf("REFERENCE_BREAK %08x\n",pc);std::abort();}
+ // The standalone arithmetic reference has no running guest clock.
+ int jfg_phase9_register_timing_span(unsigned,unsigned,unsigned,void*){return 0;}
  void jfg_phase9_execution_probe_predecoded(unsigned,unsigned,unsigned,void*){}
  recomp_func_t* get_function(int32_t pc) {
   switch(static_cast<uint32_t>(pc)) {

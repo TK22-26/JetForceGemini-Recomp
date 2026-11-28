@@ -159,6 +159,7 @@ enum class TrapSite : std::uint8_t {
     get_function,
     recomp_syscall_handler,
     pause_self,
+    dispatch_exception,
     count,
 };
 
@@ -168,10 +169,16 @@ enum class TrapSite : std::uint8_t {
 // single external data symbol, so the text lives in function-local static
 // arrays rather than string literals, which MSVC and clang-cl emit as
 // external COMDAT data.
-[[noreturn]] void fail_closed(const TrapSite site) {
+// The second line uses the launcher's allowlisted support grammar. Under the
+// MSVC release CRT abort() exits 0xc0000409 without an in-process stack, so
+// this line is the only record of which trap ended Play (AUDIT-20261124 C2).
+[[noreturn]] void fail_closed(const TrapSite site, const char* detail = nullptr) {
     static constexpr char kPrefix[] =
         "jfg minimal runtime: unsupported operation in ";
     static constexpr char kSuffix[] = "; failing closed\n";
+    static constexpr char kSupportPrefix[] = "JFG-SUPPORT failure=minimal-runtime/";
+    static constexpr char kSeparator[] = "-";
+    static constexpr char kNewline[] = "\n";
     static constexpr char kNames[][24] = {
         "one_shot_dispatch",
         "cop0_write",
@@ -185,13 +192,40 @@ enum class TrapSite : std::uint8_t {
         "get_function",
         "recomp_syscall_handler",
         "pause_self",
+        "dispatch_exception",
     };
+    static constexpr char kSupportNames[][24] = {
+        "one-shot-dispatch",
+        "cop0-write",
+        "cop0-read",
+        "cop0-eret",
+        "cache-op",
+        "cop0-tlb-op",
+        "reserved-instruction",
+        "switch-error",
+        "do-break",
+        "get-function",
+        "syscall",
+        "pause-self",
+        "dispatch-exception",
+    };
+    static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(TrapSite::count));
+    static_assert(sizeof(kSupportNames) / sizeof(kSupportNames[0]) == static_cast<std::size_t>(TrapSite::count));
     std::fputs(kPrefix, stderr);
     const auto index = static_cast<std::size_t>(site);
     if (index < static_cast<std::size_t>(TrapSite::count)) {
         std::fputs(kNames[index], stderr);
     }
     std::fputs(kSuffix, stderr);
+    if (index < static_cast<std::size_t>(TrapSite::count)) {
+        std::fputs(kSupportPrefix, stderr);
+        std::fputs(kSupportNames[index], stderr);
+        if (detail != nullptr) {
+            std::fputs(kSeparator, stderr);
+            std::fputs(detail, stderr);
+        }
+        std::fputs(kNewline, stderr);
+    }
     std::fflush(stderr);
     std::abort();
 }
@@ -276,7 +310,9 @@ void one_shot_dispatch(uint8_t* rdram, recomp_context* ctx) {
             fail_closed(TrapSite::one_shot_dispatch);
         }
         --dispatch_binding.active_lookups;
-        fail_closed(TrapSite::one_shot_dispatch);
+        // A host C++ exception escaped a dispatched guest call. Name it
+        // separately from a dispatch-contract violation.
+        fail_closed(TrapSite::dispatch_exception);
     }
     {
         const DispatchLock lock;
@@ -472,12 +508,16 @@ void switch_error(const char* func, uint32_t vram, uint32_t jtbl) {
     std::fputs(kFunction, stderr);
     std::fputs(func != nullptr ? func : kUnknown, stderr);
     std::fputc('\n', stderr);
-    fail_closed(TrapSite::switch_error);
+    fail_closed(TrapSite::switch_error, pc_text);
 }
 
 void do_break(uint32_t vram) {
-    (void)vram;
-    fail_closed(TrapSite::do_break);
+    // Lowercase hex keeps the support grammar ([a-z0-9-]).
+    static constexpr char kDigits[] = "0123456789abcdef";
+    char pc_text[9]{};
+    for (unsigned index=0; index<8U; ++index)
+        pc_text[index]=kDigits[(vram>>((7U-index)*4U))&15U];
+    fail_closed(TrapSite::do_break, pc_text);
 }
 #endif
 

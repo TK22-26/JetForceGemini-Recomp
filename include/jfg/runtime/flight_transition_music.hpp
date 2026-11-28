@@ -7,10 +7,28 @@ namespace jfg {
 struct FlightMusicScene {
   std::uint32_t level,group,asset,track,metadata;
 };
-// Remaining Vela departure candidates; their original-region expectations still
-// need individual review. Walkway is deliberately excluded: NTSC hardware omits
-// its departure music. Metadata is the exact level summary (tune excluded).
-inline constexpr std::array<FlightMusicScene,2> flight_music_scenes{{
+struct FlightMusicChoice {
+  std::uint32_t level, group;
+  bool enabled;
+};
+// A transition predicts its destination tune before loading the scene header.
+// Keep that setting for repeated levelTunePlay calls during the same shot.
+struct FlightMusicPolicy {
+  std::optional<FlightMusicChoice> predicted, active;
+
+  bool enter(std::uint32_t level, std::uint32_t group, bool requested) {
+    const auto matches = [&](const std::optional<FlightMusicChoice>& choice) {
+      return choice && choice->level == level && choice->group == group;
+    };
+    if (matches(predicted)) active = predicted;
+    else if (!matches(active)) active = FlightMusicChoice{level, group, requested};
+    predicted.reset();
+    return active->enabled;
+  }
+};
+// All three PAL and Japanese departure headers select the flight cue.
+inline constexpr std::array<FlightMusicScene,3> flight_music_scenes{{
+  {15,1,15,2,0x010E0001U},
   {88,0,91,21,0x01060001U},
   {20,0,20,23,0x010A0001U}
 }};
@@ -18,8 +36,9 @@ inline constexpr std::array<FlightMusicScene,2> flight_music_scenes{{
 // the playing tune. The original engine then owns start/keep, fades and volume.
 // ROM bytes, explicit script commands and all other scene variants stay intact.
 template<class Memory>
-bool apply_flight_transition_music_header(Memory& ram) {
-  // These two optional corrections have only US evidence. PAL/JP retain their
+bool apply_flight_transition_music_header(Memory& ram, bool enabled = true) {
+  if (!enabled) return false;
+  // These optional corrections have only US evidence. PAL/JP retain their
   // original music; regional candidate support does not broaden correction policy.
   if(ram.context().descriptor().revision!="jfg-us-r0")return false;
   if(!ram.instruction_matches("guard.flight.tune_entry") ||

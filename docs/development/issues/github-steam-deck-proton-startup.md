@@ -429,3 +429,13 @@ does not establish a D3D12/Vulkan game-renderer failure. [#58's follow-up](githu
 adds separate requested/selected API, setup and presentation-result evidence and
 a standalone comparison. No new Bazzite or Steam Deck hardware approval is
 inferred. Private evidence: `renderer-api-20261109/proton-results.json`.
+
+## Owner-directed GitHub closure — 2026-11-09
+
+The menu corrections are included in [v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0).
+The owner explicitly requested closing #40 and asking the reporter to comment
+if it remains broken so the issue can be reopened. The
+[approved reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/40#issuecomment-6734515917)
+was posted and GitHub closure verified. Bazzite PC acceptance and the earlier
+automated checks retain their recorded scope; no Steam Deck hardware retest is
+claimed. This is an administrative closure, not additional platform verification.

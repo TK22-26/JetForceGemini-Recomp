@@ -165,22 +165,27 @@ inline std::shared_ptr<const EnhancedShadowFrame> collect_enhanced_shadows(
         if(!proj.usesViewport())continue;
         const auto first=face_index,count=call.callDesc.triangleCount*3U;
         face_index+=count;
-        if(fb.colorImage.width<320U||fb.colorImage.siz!=G_IM_SIZ_16b)continue;
         if(!count||first>indices.size()||count>indices.size()-first)continue;
         const auto v=indices[first];if(v>=samples.size())continue;
         bool required=false;
         for(unsigned k=0;k<count&&!required;++k)
           required=indices[first+k]<samples.size()&&receiver(indices[first+k]).actor!=0U;
         if(!required)continue;
+        // Enhanced owns every identified shadow receiver. One drawn into a
+        // target it does not shade is omitted, never drawn as the original.
+        if(fb.colorImage.width<320U||fb.colorImage.siz!=G_IM_SIZ_16b){
+          out->suppressed.push_back({first,count});
+          continue;
+        }
         const auto start=receiver(v);
         if(!start.actor||!start.valid){
-          ++out->unresolved_draws;
+          ++out->unresolved_draws;out->suppressed.push_back({first,count});
           trace_interpolation("enhanced-shadow-missing",0U,1U,v,first,count,0,start.actor,samples[v].key[4]);
           continue;
         }
         const Owner id{start.actor,view(v)};const auto it=actor_map.find({id.first,id.second,start.projection});
         if(it==actor_map.end()){
-          ++out->unresolved_draws;
+          ++out->unresolved_draws;out->suppressed.push_back({first,count});
           trace_interpolation("enhanced-shadow-missing",0U,2U,v,first,count,0,id.first,id.second);
           trace_interpolation("enhanced-caster-required",0U,id.first,v,first,count,
               call.callDesc.rdpParams.primColor.w,
@@ -208,13 +213,13 @@ inline std::shared_ptr<const EnhancedShadowFrame> collect_enhanced_shadows(
           if(!r.valid||r.actor!=id.first||view(i)!=id.second||r.projection!=start.projection||r.light!=start.light){valid=false;break;}
         }
         if(!valid){
-          ++out->unresolved_draws;
+          ++out->unresolved_draws;out->suppressed.push_back({first,count});
           trace_interpolation("enhanced-shadow-missing",0U,3U,v,first,count,0,id.first,id.second);
           continue;
         }
         const float opacity=call.callDesc.rdpParams.primColor.w;
         if(!std::isfinite(opacity)||opacity<0.0f||opacity>1.0f){
-          ++out->unresolved_draws;continue;
+          ++out->unresolved_draws;out->suppressed.push_back({first,count});continue;
         }
         EnhancedShadowDraw draw{first,count,static_cast<unsigned>(out->vertices.size()),it->second};
         for(unsigned k=0;k<count;++k) {
@@ -245,7 +250,7 @@ inline std::shared_ptr<const EnhancedShadowFrame> collect_enhanced_shadows(
     actor.receiver_count=static_cast<unsigned>(receiver_geometry.size());
     out->vertices.insert(out->vertices.end(),receiver_geometry.begin(),receiver_geometry.end());
   }
-  if(out->draws.empty()&&!out->unresolved_draws)return {};
+  if(out->draws.empty()&&!out->unresolved_draws&&out->suppressed.empty())return {};
   return out;
 }
 }

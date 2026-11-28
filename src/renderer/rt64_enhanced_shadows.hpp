@@ -4,6 +4,7 @@
 #include "render/rt64_framebuffer_renderer.h"
 #include <cstring>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <cstdio>
 #if defined(_WIN32)
@@ -24,6 +25,20 @@ class EnhancedShadowRenderer {
         std::fprintf(stderr,"%s\n",message);std::fflush(stderr);
         finish_interpolation_trace();
         throw std::runtime_error(message);
+    }
+    // Enhanced owns every identified shadow receiver and never draws the
+    // original shadow pipeline. The pinned RT64 render thread has no handler,
+    // so a throw there ends the game with an anonymous 0xc0000409 (GH-064).
+    // Qualification keeps the hard stop; ordinary Play omits the receivers it
+    // cannot resolve and counts them for support reports (AUDIT-20261124 C1).
+    static bool strict() { return enhanced_shadows_strict(interpolation_trace_enabled()); }
+    static void suppress(const char* message) {
+        if(strict())fail(message);
+        enhanced_shadow_suppressed_frames().fetch_add(1,std::memory_order_relaxed);
+    }
+    using DrawKey=std::pair<unsigned,unsigned>;
+    static DrawKey key(const RT64::InstanceDrawCall& call) {
+        return {call.triangles.indexStart,call.triangles.faceCount*3U};
     }
 #if defined(_WIN32)
     using Device=plume::RenderDevice;
@@ -60,6 +75,8 @@ class EnhancedShadowRenderer {
     std::vector<std::unique_ptr<ReceiveSet>> receive_sets_;
     std::shared_ptr<const EnhancedShadowFrame> frame_;
     std::map<std::pair<unsigned,unsigned>,unsigned> draws_;
+    // Identified original receivers omitted this frame (no shadow drawn).
+    std::set<std::pair<unsigned,unsigned>> suppressed_;
     float alpha_=1;
     std::uint64_t tick_=0;
     void initialize(Device* device,bool dxil) {
@@ -92,15 +109,21 @@ public:
     void prepare(RT64::RenderWorker* worker,bool dxil,const RT64::Workload& workload,float alpha) {
 #if defined(_WIN32)
         using namespace plume;
-        frame_.reset();draws_.clear();
+        frame_.reset();draws_.clear();suppressed_.clear();
         const auto snapshot=presentation_snapshot(&workload);
         if(!snapshot||!snapshot->enhanced_shadows)return;
         const auto& candidate=snapshot->enhanced_shadows;
+        // Resolved receivers are drawn with Enhanced shadows below; every
+        // other identified receiver is omitted, never drawn as the original.
+        for(const auto& omitted:candidate->suppressed)suppressed_.insert({omitted[0],omitted[1]});
         if(candidate->unresolved_draws)
-            fail("Enhanced shadows: unresolved caster/receiver geometry; qualification blocked");
+            suppress("Enhanced shadows: unresolved caster/receiver geometry; qualification blocked");
         if(candidate->draws.empty())return;
-        if(!workload.outputBuffers.screenPosBuffer.buffer)
-            fail("Enhanced shadows: invalid presentation resources");
+        if(!workload.outputBuffers.screenPosBuffer.buffer) {
+            suppress("Enhanced shadows: invalid presentation resources");
+            for(const auto& draw:candidate->draws)suppressed_.insert({draw.first_index,draw.index_count});
+            return;
+        }
         initialize(worker->device,dxil);
         const auto bytes=candidate->vertices.size()*sizeof(EnhancedShadowVertex);
         // WorkloadQueue waits for the previous submission before prepare. The
@@ -155,10 +178,13 @@ public:
             fail("Enhanced shadows are unavailable on this renderer platform");
 #endif
     }
+    // True for every identified receiver: the integration then skips the
+    // original draw and lets draw() shade it or omit it.
     bool eligible(const RT64::InstanceDrawCall& call) const {
 #if defined(_WIN32)
-        return frame_&&call.type==RT64::InstanceDrawCall::Type::IndexedTriangles&&
-            draws_.find({call.triangles.indexStart,call.triangles.faceCount*3U})!=draws_.end();
+        if(call.type!=RT64::InstanceDrawCall::Type::IndexedTriangles)return false;
+        const auto k=key(call);
+        return suppressed_.count(k)!=0U || (frame_&&draws_.find(k)!=draws_.end());
 #else
         (void)call;return false;
 #endif
@@ -168,10 +194,16 @@ public:
               const RT64::InstanceDrawCall& call) {
 #if defined(_WIN32)
         using namespace plume;
-        if(!eligible(call))fail("Enhanced shadows: unexpected receiver draw");
-        if(call.triangles.vertexTestZ)fail("Enhanced shadows: unexpected vertex-depth-test receiver");
-        if(!target->colorTarget||!target->depthTarget)
-            fail("Enhanced shadows: receiver is missing its depth target");
+        // The integration calls draw() only for eligible receivers and always
+        // skips the original draw afterwards. Omitted receivers draw nothing.
+        if(suppressed_.count(key(call))!=0U)return true;
+        if(!eligible(call)) {suppress("Enhanced shadows: unexpected receiver draw");return true;}
+        if(call.triangles.vertexTestZ) {
+            suppress("Enhanced shadows: unexpected vertex-depth-test receiver");return true;
+        }
+        if(!target->colorTarget||!target->depthTarget) {
+            suppress("Enhanced shadows: receiver is missing its depth target");return true;
+        }
         trace_interpolation("enhanced-shadow-draw",tick_,call.triangles.indexStart,
             call.triangles.faceCount*3U,call.triangles.scissor.isEmpty()?0U:1U,
             0,alpha_,0,0);

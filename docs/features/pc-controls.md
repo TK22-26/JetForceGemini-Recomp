@@ -76,13 +76,23 @@ Movement keys navigate menus, E selects and Q/right-click goes back. E on the ma
 confirmation. Nested settings, copy/erase, naming and dialogue are not a complete mouse interface;
 use directional input for unsupported pages. Explicit remaps remain supported.
 
-## Current develop additions: unreleased
+## Modern control additions in v1.5.0
 
 **Advanced > Free movement by default** lets movement turn the character while the mouse/right
 stick controls the camera independently; aim temporarily restores Modern aiming. **Toggle movement**
 is assignable and starts unbound. **Combat transparency** can disable ordinary aim/combat fade while
 retaining camera-proximity fading. The November 8 build uses a 180-unit minimum for ordinary ground Aim when this is Off (the owner requested 10% closer than the initial 200-unit candidate), before native collision and easing; sniper optics retain their original framing. The owner approved the closer-camera build; regional/device coverage was not specified. These per-player preferences are shared across Modern device types;
 profile schema 8 migrates schemas 1-7 without discarding bindings.
+
+The Combat transparency option and approved Aim-camera framing are released in
+v1.5.0. The owner-approved reply was posted and GitHub issue #52 closed November 9,
+with reopening offered if still troublesome. This status update adds no new
+regional or device verification.
+
+The optional **Toggle movement** action is also released in v1.5.0. The
+owner-approved reply was posted and GitHub issue #53 closed November 9, with
+reopening offered if it does not work as expected. Existing owner acceptance
+retains its recorded regional/device scope.
 
 The local batch also maps configured Fire to Floyd objective pages while paused and adds arcade
 boost/trap/brake actions. These changes have automated coverage and retain their individual owner-review
@@ -95,7 +105,8 @@ status: [free movement](../development/issues/github-modern-free-movement.md),
 as of November 8. Correcting the original race module ID and fixed-camera gates
 lets qualified races accept native vehicle actions while retaining their overview
 camera. Use configured Fire (RT with default Modern controller bindings) to
-deploy a held trap. The change remains local and unreleased.
+deploy a held trap. The fix is released in v1.5.0; the owner-approved reply was
+posted and GitHub issue #50 closed November 9, with reopening offered if still broken.
 
 The owner confirmed **Floyd objectives (#49) fixed** on November 8. Use the
 configured Fire action while paused in a Floyd challenge to cycle objective
@@ -136,3 +147,8 @@ The owner confirms #53 (bindable Movement toggle) and #55 (Free movement by
 default) were already tested and approved as optional Advanced controls. Their
 acceptance is separate from the later Aim-release and #52 camera changes; the
 confirmation does not specify regional/device coverage.
+
+Both options are released in v1.5.0. The owner-approved replies were posted and
+issues #53 and #55 closed November 9, with reopening offered if the options do
+not work as expected. This administrative update does not expand the recorded
+verification scope.

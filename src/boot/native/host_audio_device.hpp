@@ -1,6 +1,7 @@
 #pragma once
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 #include "jfg/audio/latency_recovery.hpp"
+#include "jfg/audio/clocked_playback.hpp"
 #include "jfg/audio/master_volume.hpp"
 #include "jfg/boot/gameplay_trace.hpp"
 #include "jfg/runtime/async_diagnostic_file.hpp"
@@ -24,6 +25,12 @@ public:
   void frontend_pause(bool paused) noexcept;
   void set_vi_counter(const std::uint64_t *vi) noexcept;
   void renderer_ready() noexcept;
+  void enable_clocked_playback() noexcept { clocked_playback_ = true; }
+
+  [[nodiscard]] bool has_clocked_device() const noexcept { return clocked_playback_ && device_; }
+  [[nodiscard]] const jfg::audio::ClockedPlayback::Statistics& playback_statistics() const noexcept {
+    return playback_stats_;
+  }
 
   bool configure_capture(const std::string &path);
 
@@ -92,6 +99,10 @@ private:
   std::chrono::steady_clock::time_point volume_next_read_{};
   bool volume_path_checked_ = false, volume_received_ = false;
   std::vector<std::uint8_t> converted_;
+  jfg::audio::ClockedPlayback playout_;
+  jfg::audio::ClockedPlayback::Statistics playback_stats_{};
+  static void SDLCALL render_clocked(void* context, Uint8* data, int length) noexcept;
+  bool clocked_playback_ = false;
   jfg::AsyncDiagnosticFile capture_pcm_;
   jfg::AsyncDiagnosticFile capture_events_;
   std::chrono::steady_clock::time_point capture_started_{};

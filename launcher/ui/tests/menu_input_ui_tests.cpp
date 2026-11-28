@@ -21,6 +21,9 @@ static void checkControllerMenu(std::string& action) {
   auto oldFocus = ui.hasControllerFocus;
   auto oldSdl = ui.sdlDiscovery;
   auto oldApply = ui.applyOverlayVideo;
+  auto oldBugApply = ui.applyOriginalBugFixes;
+  std::optional<bool> appliedBugFixes;
+  ui.applyOriginalBugFixes = [&](bool enabled) { appliedBugFixes = enabled; return true; };
   unsigned videoWrites = 0;
   ui.applyOverlayVideo = [&](const jfg::frontend::VideoDialogSettings& s, std::wstring&) {
     ++videoWrites;
@@ -126,7 +129,11 @@ static void checkControllerMenu(std::string& action) {
   surface->context->SetDensityIndependentPixelRatio(1.25f); frame();
   item("ov-shadows")->Focus(true);
   ui.overlayKey(VK_DOWN); frame();
-  require(surface->context->GetFocusElement()==item("ov-weapons") && fitsBody("ov-weapons"), "last Video option is fully visible at 125 percent");
+  require(surface->context->GetFocusElement()==item("ov-weapons") && fitsBody("ov-weapons"), "weapon shortcuts row is fully visible at 125 percent");
+  item("ov-bug-fixes")->Click();frame();
+  require(appliedBugFixes == false && !ui.originalBugFixes, "overlay disables native fixes");
+  item("ov-bug-fixes")->Click();frame();
+  require(appliedBugFixes == true && ui.originalBugFixes, "overlay restores native fixes");
   captureMenuPixels("combined-video-last-row.ppm");
   item("overlay-tab-video")->Click();frame();
   require(focusIs("ov-display") && fitsBody("ov-display") && item("pad-list")->GetScrollTop()<1,
@@ -195,6 +202,15 @@ static void checkControllerMenu(std::string& action) {
   require(focusIs("ov-fps") && item("row-ov-fps")->IsClassSet("pad-selected") && !item("row-ov-fog")->IsClassSet("pad-selected"),
           "moving between ranges leaves one full row selected");
   captureMenuPixels("combined-video-slider.ppm");
+  const auto beforeRecovery = ui.overlayVideo.rendering;
+  ui.overlayVideo.rendering.graphics_api = jfg::GraphicsApi::vulkan;
+  FrontendUiVideoApplied(beforeRecovery.graphics_api, true);
+  frame();
+  require(ui.overlayVideo.rendering.graphics_api == beforeRecovery.graphics_api &&
+              ui.overlayVideoNotice.find("unavailable") != std::string::npos &&
+              ui.overlayVideo.rendering.fps == beforeRecovery.fps,
+          "controller Video shows the restored API and retains the new frame cap");
+
   tap(XINPUT_GAMEPAD_RIGHT_SHOULDER);
   require(ui.current=="audio" && item("action-mute")->IsVisible(true),"RB opens the in-place Audio page");
   verifyNavigation();
@@ -370,6 +386,7 @@ static void checkControllerMenu(std::string& action) {
   frameState.fullscreen = fullscreen;
   frameState.busy = busy;
   ui.applyOverlayVideo = oldApply;
+  ui.applyOriginalBugFixes = oldBugApply;
   ui.controllerState = oldRead;
   ui.hasControllerFocus = oldFocus;
   ui.sdlDiscovery = oldSdl;

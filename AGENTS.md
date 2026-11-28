@@ -11,6 +11,11 @@ times, including after context compaction, session restart, and Goal resume.
 - Never disable the production guard, reset its counters, rename/re-root the
   same investigation for a fresh allowance, or bypass a denial with direct
   execution. Report an exhausted investigation or blocker and stop that work.
+- When the owner explicitly authorizes another named job on a shelved
+  investigation, the trusted host can use the documented `--renew-once` command
+  on the original investigation. Bind it to the approved deadline and run
+  it through the supervisor. A restart or repeated request for the same
+  authorization cannot extend the deadline or create another attempt.
 - Keep this requirement in every compaction/handoff summary. A Codex Goal
   resume does not reset project budgets or override supervisor decisions.
 - Guard-disabled tests may use isolated fixture ledgers only, never the

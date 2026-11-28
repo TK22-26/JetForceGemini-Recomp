@@ -6,6 +6,7 @@
 struct JfgOriginalTimingFast;
 extern "C" {
 JfgOriginalTimingFast* jfg_original_timing_state = nullptr;
+int jfg_phase9_register_timing_span(unsigned, unsigned, unsigned, void*) { std::abort(); }
 void jfg_phase9_execution_probe_predecoded(unsigned, unsigned, unsigned, void*) {
     std::abort();
 }

@@ -1,8 +1,25 @@
 # GH-055: [proposal] Question for camera control
 
-Status: Owner confirms already tested and approved as an optional Advanced control setting; regional/device coverage unspecified; unreleased.
+Status: owner-approved Free movement by default setting released in v1.5.0; approved reply posted and GitHub issue closed November 9, with reopening offered if it does not work as expected. Regional/device coverage unspecified.
 
 Source: [[proposal] Question for camera control](https://github.com/TK22-26/JetForceGemini-Recomp/issues/55). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
+
+## Current resolution
+
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0)
+includes **Modern Controls > Advanced > Free movement by default**. Enabling it
+allows independent camera look while movement turns the character; holding Aim
+uses Modern aiming. The option is shared by controller and keyboard/mouse,
+and existing profiles keep their prior default.
+
+On November 9 the owner approved the public reply and closure. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/55#issuecomment-6734917524)
+explains where to enable the option and its movement/Aim behavior. GitHub closure
+was verified; the reporter was invited to comment if it does not work as expected,
+and the owner will reopen it. Prior owner acceptance and settings, migration, UI
+and movement checks retain their scope; no additional regional, device or gameplay
+verification is inferred. Earlier pending-approval and unreleased entries below
+retain their historical context.
 
 ## Reported symptoms and reproduction
 

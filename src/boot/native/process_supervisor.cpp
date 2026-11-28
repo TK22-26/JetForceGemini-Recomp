@@ -1,6 +1,8 @@
 #include "jfg/boot/original_os_probe.hpp"
 #include "runtime_services.hpp"
 #include "process_supervisor.hpp"
+#include "jfg/runtime/support_debugger.hpp"
+#include "jfg/runtime/support_wer.hpp"
 namespace jfg::boot::native {
 using namespace detail;
 #if defined(_WIN32)
@@ -166,6 +168,34 @@ bool read_file(HANDLE file, std::string &output) {
           read == output.size());
 }
 
+// Diagnostic relay only: canonical results still require the bounded whole
+// file above. A rejected child keeps its final 64 KiB so the last support and
+// trap lines survive a long run (AUDIT-20261124 C2).
+bool read_file_tail(HANDLE file, std::string &output) {
+  LARGE_INTEGER size{};
+  if (!GetFileSizeEx(file, &size) || size.QuadPart < 0)
+    return false;
+  const LONGLONG length = size.QuadPart < 65536 ? size.QuadPart : LONGLONG{65536};
+  LARGE_INTEGER start{};
+  start.QuadPart = size.QuadPart - length;
+  if (SetFilePointerEx(file, start, nullptr, FILE_BEGIN) == 0)
+    return false;
+  output.resize(static_cast<std::size_t>(length));
+  DWORD read = 0U;
+  if (!output.empty() &&
+      (ReadFile(file, output.data(), static_cast<DWORD>(output.size()), &read, nullptr) == 0 ||
+       read != output.size())) {
+    output.clear();
+    return false;
+  }
+  // Drop a partial first line so the launcher never sees a truncated record.
+  if (start.QuadPart != 0) {
+    const auto newline = output.find('\n');
+    output.erase(0, newline == std::string::npos ? output.size() : newline + 1U);
+  }
+  return true;
+}
+
 bool wide_from_utf8(const char *input, std::wstring &output) {
   if (input == nullptr) {
     return false;
@@ -307,7 +337,7 @@ int run_parent(const char *executable_path, const char *rom_path,
     command += std::to_wstring(retrace_target);
   }
   HANDLE nul =
-      CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+      CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                   &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (nul == INVALID_HANDLE_VALUE) {
     CloseHandle(output);
@@ -354,7 +384,18 @@ int run_parent(const char *executable_path, const char *rom_path,
   startup.cb = sizeof(startup);
   startup.dwFlags = STARTF_USESTDHANDLES;
   startup.hStdOutput = output;
-  startup.hStdError = output;
+  // Play returns one machine-readable result on stdout. An unavailable GPU
+  // backend can emit diagnostics on stderr and then recover successfully.
+  // Forward those messages independently so strict result validation still
+  // sees the unmodified protocol, including on a clean close after recovery.
+  HANDLE play_error = nullptr;
+  if (play_mode) {
+    const HANDLE destination = GetStdHandle(STD_ERROR_HANDLE);
+    if (destination && destination != INVALID_HANDLE_VALUE)
+      DuplicateHandle(GetCurrentProcess(), destination, GetCurrentProcess(),
+                      &play_error, 0, TRUE, DUPLICATE_SAME_ACCESS);
+  }
+  startup.hStdError = play_mode ? (play_error ? play_error : nul) : output;
   startup.hStdInput = nul;
   PROCESS_INFORMATION child{};
   command += L" --_jfg-phase6-token ";
@@ -365,11 +406,38 @@ int run_parent(const char *executable_path, const char *rom_path,
                 static_cast<unsigned long long>(
                     reinterpret_cast<std::uintptr_t>(marker)));
   command += marker_text;
-  if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-                     CREATE_NO_WINDOW, nullptr, nullptr, &startup,
-                     &child) != 0) {
-    const DWORD wait =
-        WaitForSingleObject(child.hProcess, play_mode ? INFINITE : timeout_ms);
+  bool debug_child=jfg::support_debug_enabled();
+  // Windows captures fast-fail terminations through Windows Error Reporting
+  // instead of a debugger: under a debugger every routine first-chance
+  // exception of the game (MMIO traps) is a cross-process round trip. Wine and
+  // Proton have no WER and keep the debugger monitor (DIAG-FASTFAIL-20261115).
+  (void)SetEnvironmentVariableW(L"JFG_SUPPORT_WER",nullptr);
+  if(debug_child && !jfg::support_running_under_wine()) {
+    debug_child=false;
+    if(jfg::support_wer_prepare()) (void)SetEnvironmentVariableW(L"JFG_SUPPORT_WER",L"1");
+    else jfg::support_event("capture_monitor=wer-unavailable");
+  }
+  std::wstring child_environment;
+  if(debug_child) {
+    child_environment=jfg::support_child_environment();
+    if(child_environment.empty()) { jfg::support_event("capture_monitor=unavailable");debug_child=false; }
+  }
+  const auto original_command=command;
+  BOOL launched=CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,TRUE,
+      CREATE_NO_WINDOW|(debug_child?(DEBUG_ONLY_THIS_PROCESS|CREATE_UNICODE_ENVIRONMENT):0U),
+      debug_child?child_environment.data():nullptr,nullptr,&startup,&child);
+  if (!launched && debug_child) {
+    jfg::support_event("capture_monitor=unavailable");debug_child=false;
+    command=original_command;
+    launched=CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,TRUE,
+        CREATE_NO_WINDOW,nullptr,nullptr,&startup,&child);
+  }
+  if (play_error) CloseHandle(play_error);
+  if (launched) {
+    if(debug_child)jfg::support_event("capture_monitor=external");
+    const DWORD wait = debug_child
+        ? jfg::support_wait_debug_child(child,play_mode?INFINITE:timeout_ms)
+        : WaitForSingleObject(child.hProcess, play_mode ? INFINITE : timeout_ms);
     DWORD exit_code = 0U;
     std::string child_output;
     if (wait == WAIT_TIMEOUT) {
@@ -410,6 +478,8 @@ int run_parent(const char *executable_path, const char *rom_path,
       result = static_cast<int>(exit_code);
     } else {
 #if defined(JFG_PHASE8_LIVE_RUNTIME)
+      if (child_output.empty() && wait == WAIT_OBJECT_0)
+        (void)read_file_tail(output, child_output);
       if (!child_output.empty())
         std::fwrite(child_output.data(), 1U, child_output.size(), stderr);
       std::fprintf(stderr, "native boot child rejected: exit=0x%08lx\n",

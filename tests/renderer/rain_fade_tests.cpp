@@ -1,5 +1,7 @@
 #include "renderer_game_fixture.hpp"
 #include "jfg/renderer/rain_fade.hpp"
+#include "jfg/renderer/rain_motion.hpp"
+#include "jfg/renderer/reticle_presentation.hpp"
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -542,9 +544,105 @@ void revision_layout_is_explicit() {
   {Dispatch scope(layout,runtime,bytes,layout.rain_targets.front(),{});CHECK(!runtime.supported);}
 }
 
+void presentation_tracks_continuous_drops() {
+  using namespace jfg::rain;
+  reset_rain_history();
+  std::vector<std::uint16_t> native(screen_pixels, 0x4001U);
+  auto publish = [&](unsigned tick, unsigned address, int step) {
+    keep_native_rain_screen(address, tick, native.data());
+    std::vector<std::uint16_t> changed = native;
+    changed[1] = 0x4201U;
+    auto frame = std::make_shared<ProjectedRain>();
+    frame->tick = tick;
+    frame->address = address;
+    frame->level = 118;
+    frame->count = 3;
+    frame->points = 0x80300000U;
+    for (unsigned i = 0; i < 3; ++i) {
+      const bool wrapped = i == 2 && step != 0;
+      const int x = wrapped ? 2 : 10 + int(i)*30 + step;
+      const float wy = wrapped ? 900.0f : float(step);
+      frame->drops.push_back({i,x,20,x,23,0xFFFFFF02U,{0,wy,0}});
+    }
+    CHECK(publish_projected_rain(frame,native.data(),
+        reinterpret_cast<const std::uint8_t*>(changed.data())));
+    CHECK(frame->edits.size() == 1);
+    CHECK(frame->edits.front().offset == 0);
+    CHECK(frame->edits.front().clear);
+  };
+  publish(100,0x1000,0);
+  publish(104,0x2000,8);
+  const auto frames = rain_interval(0x2000,105);
+  CHECK(frames.previous && frames.current);
+  PresentedRainInterval presented;
+  CHECK(presented.resolve(0x2000,105).current == frames.current);
+  RainMotion motion;
+  unsigned matched = 0;
+  const auto* pixels = motion.sample(frames,0.5F,matched);
+  CHECK(pixels && matched == 2);
+  if (pixels) {
+    CHECK((pixels->at(20*screen_width+14).premultiplied & 255U) == 64U);
+    CHECK(pixels->at(20*screen_width+18).premultiplied == 0U);
+    CHECK(pixels->at(20*screen_width+2).premultiplied != 0U);
+    CHECK(pixels->at(20*screen_width+36).premultiplied == 0U);
+    CHECK(pixels->at(0).before_after == 0x42014001U);
+  }
+  CHECK(!motion.sample(frames,1.0F,matched));
+  mark_rain_cut(106);
+  CHECK(rain_interval(0x2000,105).current);
+  CHECK(!rain_interval(0x2000,106).current);
+  publish(108,0x1000,16);
+  CHECK(!rain_interval(0x1000,108).current);
+  publish(112,0x2000,24);
+  CHECK(rain_interval(0x2000,112).current);
+  CHECK(!rain_interval(0x2000,120).current);
+  for (unsigned tick=116; tick<=140; tick+=4) {
+    publish(tick, tick % 8 == 0 ? 0x2000 : 0x1000, int(tick-100));
+  }
+  CHECK(!rain_interval(0x2000,105).current);
+  const auto& retained = presented.resolve(0x2000,105);
+  CHECK(retained.previous == frames.previous && retained.current == frames.current);
+  CHECK(motion.sample(retained,0.833333F,matched) && matched == 2);
+  PresentedRainInterval next_present;
+  CHECK(!next_present.resolve(0x2000,105).current);
+  CHECK(!presented.resolve(0x1000,105).current);
+  CHECK(!presented.resolve(0x2000,105).current);
+  CHECK(next_present.resolve(0x2000,136).current);
+  reset_rain_history();
+}
+void reticle_motion_follows_submitted_sight() {
+  namespace sight=jfg::reticle;
+  using namespace jfg::rain;
+  auto prior=std::make_shared<sight::Frame>(), current=std::make_shared<sight::Frame>();
+  sight::Line line{{1,2,3,0,2},120,100,120,108,{{100*screen_width+120,0x800,0x1081,0x1281}}};
+  line.submitted_origin={{121,100}};
+  prior->lines.push_back(line);
+  line.x0++;line.x1++;line.pixels[0].offset++;
+  line.submitted_origin={{201,172}};
+  current->lines.push_back(line);
+  current->edits.push_back({line.pixels[0].offset,0x1081,0x1281,true});
+  std::vector<sight::BrushRect> rects;
+  const sight::Interval pair{prior,current};
+  CHECK(sight::sample(pair,0.25f,rects));
+  CHECK(rects.size()==1 && rects.front().x==141 && rects.front().y==118);
+  CHECK(rects.front().rgb==0x800);
+  CHECK(sight::sample(pair,0.75f,rects) && rects.front().x==181 && rects.front().y==154);
+  CHECK(sight::sample(pair,1.0f,rects) && rects.front().x==201 && rects.front().y==172);
+  current->lines.front().submitted_origin.reset();
+  CHECK(!sight::sample(pair,0.5f,rects));
+  current->lines.front().submitted_origin={{201,172}};
+  current->lines.front().key.weapon++;
+  CHECK(!sight::sample(pair,0.5f,rects));
+  RainMotion motion;unsigned moving=0;
+  const auto* edits=motion.sample({},0.5f,moving,&current->edits);
+  CHECK(edits && !moving && edits->at(line.pixels[0].offset).before_after==0x12811081U);
+  CHECK(!motion.sample({},0.5f,moving));
+}
 } // namespace
 
 int main() {
+  reticle_motion_follows_submitted_sight();
+  presentation_tracks_continuous_drops();
   spatial_projection_uses_captured_geometry();
   revision_layout_is_explicit();
   source_and_memory();

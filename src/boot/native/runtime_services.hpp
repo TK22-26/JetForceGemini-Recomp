@@ -46,7 +46,10 @@ jfg::mod::DialogueState navigation_dialogue(State &state);
 jfg::GuestMenuState read_pause_menu(State &state);
 jfg::GuestMenuState read_guest_menu(State &state) noexcept;
 bool select_guest_menu(State& state, jfg::GuestMenuKind kind, int target) noexcept;
-void sample_live_controller(State &state) noexcept;
+void sample_live_controller(State &state, bool sdk_request = false) noexcept;
+void arm_controller_readout(State &state, bool submitted) noexcept;
+void consume_controller_readout(State &state) noexcept;
+void finish_controller_record(State &state) noexcept;
 bool service_host_audio(State &state, const bool pace);
 void service_live_window(State &state);
 bool write_live_frame_capture(State &state);
@@ -112,6 +115,7 @@ bool materialize_live_graphics_overlays(
     std::vector<jfg::Rt64RdramRange>& overlay_dirty);
 bool execute_live_audio_task(State &state, hle::GuestMemory &memory);
 #if defined(_WIN32)
+void service_live_video(State& state);
 bool initialize_live_renderer(State &state, LiveRt64Window &window);
 bool execute_live_graphics_task(State &state, hle::GuestMemory &memory);
 #endif
@@ -161,6 +165,7 @@ LONG WINAPI child_exception_filter(EXCEPTION_POINTERS *exception);
 
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 void complete_guest_sp_status(State &state, const std::uint32_t target);
+void submit_live_graphics_at_launch(State& state, std::uint32_t pc);
 void complete_pending_live_graphics_tasks(
     State &state, const std::uint32_t target,
     const bool require_offscreen_target = false);

@@ -47,6 +47,9 @@ class BlurSourceAudit {
     bool unlimited_ = false, vsync_ = false, finished_ = false;
 public:
     void configure(unsigned cap, bool unlimited, bool vsync) noexcept {
+        // A live cap or device change starts another diagnostic segment.
+        // Close the previous segment while producers still see it as finished.
+        if (!path_.empty()) finish();
         cap_ = cap; unlimited_ = unlimited; vsync_ = vsync;
         try {
             std::filesystem::path path;
@@ -71,6 +74,9 @@ public:
             out << "# private blur source audit v2; started render_mode=" << native_blur_render_mode() << " cap=" << cap_
                 << " unlimited=" << unlimited_ << " vsync=" << vsync_ << '\n'
                 << "# incomplete: buffered rows are saved on explicit game exit\n";
+            const std::scoped_lock lock(mutex_);
+            count_ = 0;
+            finished_ = false;
         } catch (...) {}
     }
     void record(BlurSourceAuditRow row) noexcept {

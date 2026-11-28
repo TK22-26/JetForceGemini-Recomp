@@ -127,6 +127,7 @@ def finish_native_spans(root: Path) -> dict:
     counts = native_timing_spans.rewrite_tree(root)
     record["native_spans"] = {**counts, "schema": 1,
         "generator_sha256": hashlib.sha256(Path(native_timing_spans.__file__).read_bytes()).hexdigest(),
+        "loop_generator_sha256": hashlib.sha256(Path(native_timing_spans.native_counted_loops.__file__).read_bytes()).hexdigest(),
         "default_enabled": False}
     if __package__:
         from . import native_mmio_access

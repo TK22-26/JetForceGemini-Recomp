@@ -85,6 +85,40 @@ class NativeSpanTests(unittest.TestCase):
             self.assertEqual(counts['spans'],0,macro)
         self.assertFalse(instruction_kind(0x100,0x44c1f800)[0]) # CTC1 is still a boundary.
 
+    def test_physical_fetch_spans_respect_cache_lines_and_opcodes(self):
+        def emitted(body):
+            new, _ = rewrite_source('void f(void) {\n' + body + '}\n')
+            return re.findall(r'if \(jfg_phase9_register_timing_span\(0x([0-9a-f]+)U, (\d+)U', new)
+
+        start = 0x80010010
+        program = ''.join(arithmetic(start + 4*i) for i in range(14))
+        self.assertEqual(emitted(program), [('80010020', '8')])
+        # Two arithmetic prefixes separated by trapping ADD, memory or an observer
+        # cannot be merged into a four-instruction fetch transaction.
+        for word, metadata, body in ((0x00221820, 0, 'ctx->r3 = ctx->r1 + ctx->r2;'),
+                                     (0x8c230000, 0x1000, 'ctx->r3 = MEM_W(0, ctx->r1);'),
+                                     (0x24210001, 0x800, 'ctx->r1 += 1;')):
+            blocked = (arithmetic(start) + arithmetic(start+4) + instruction(start+8, word, body, metadata)
+                       + arithmetic(start+12) + arithmetic(start+16) + arithmetic(start+20))
+            self.assertEqual(emitted(blocked), [])
+
+    def test_original_clock_mixed_blocks_validate_entry_addresses(self):
+        start = 0x80010100
+        def spans(members):
+            source = 'void f(void) {\n' + ''.join(members) + '}\n'
+            result, _ = rewrite_source(source)
+            return re.findall(r'if \(jfg_phase9_cached_timing_span\(0x([0-9a-f]+)U, (\d+)U', result)
+
+        read = instruction(start+4, 0x8c620004, 'ctx->r2 = MEM_W(4, ctx->r3);', 0x1000)
+        store = instruction(start+8, 0xac620008, 'MEM_W(8, ctx->r3) = ctx->r2;', 0x2000)
+        body = [arithmetic(start), read, store, arithmetic(start+12), arithmetic(start+16)]
+        self.assertEqual(spans(body), [('80010100', '4')])
+        body[2] = instruction(start+8, 0x8c430008, 'ctx->r3 = MEM_W(8, ctx->r2);', 0x1000)
+        self.assertEqual(spans(body), [])
+        body[2] = instruction(start+8, 0xac627654,
+            'MEM_W((int16_t)RELOC_LO16(1, 0x7654), ctx->r3) = ctx->r2;', 0x2000)
+        self.assertEqual(spans(body), [])
+
     def test_malformed_pc_rejected(self):
         with self.assertRaises(ValueError):rewrite_source(arithmetic(0x80010000).replace('// 0x80010000','// 0x80010004'))
     def test_compiled_ram_mmio_and_poll_fallback_equivalence(self):
@@ -119,6 +153,8 @@ static bool counted_relocated_ram(uint64_t address,unsigned width) {
  return result;
 }
 static unsigned slow=0,mmio=0;static int32_t peripheral=0;
+int jfg_phase9_register_timing_span(unsigned,unsigned,unsigned,void*) {return 0;}
+int jfg_phase9_cached_timing_span(unsigned,unsigned,unsigned,unsigned,unsigned,const uint64_t*,const unsigned char*,unsigned,void*) {return 0;}
 extern "C" void jfg_phase9_execution_probe_predecoded(unsigned m,unsigned pc,unsigned w,void* ctx){
  auto& s=*jfg_original_timing_state;++slow;++s.cpu_count;++s.observed_guest_instructions;
  s.host_clock_poll_budget=128;s.execution_fast_deadline=UINT64_MAX;s.execution_fast_revision=revision;

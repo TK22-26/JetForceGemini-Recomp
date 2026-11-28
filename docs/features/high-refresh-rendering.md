@@ -10,12 +10,21 @@ interruption remain subject to the [current limits](../known-issues.md).
 The chronological entries below preserve the evidence and intermediate failures;
 earlier statements that a candidate was not released describe that stage.
 
-Current develop also offers **Shadows: Original / Enhanced** in Video Settings.
+[Version 1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0) also offers **Shadows: Original / Enhanced** in Video Settings.
 Enhanced provides detailed, smoothly animated character shadows and applies to
 the running game when saved. The owner reaffirmed on November 8 that
 [#46 is solved](../development/issues/github-character-shadow-jitter.md) with
-this updated/modern shadow option. Original remains available; this addition is
-accepted locally and not yet in a tagged release.
+this updated/modern shadow option. Original remains available. The owner approved
+the public reply and GitHub closure on November 9; reports of remaining Enhanced
+shadow jitter can reopen the issue. In the current development candidate, Enhanced
+never falls back to the original shadows. A shadow it cannot compute, such as the
+first Mizar eye-beam craters', is left out
+([#64](../development/issues/github-mizar-eye-laser-crash.md#enhanced-never-falls-back-2026-11-24-utc)).
+
+The November 9 [PR #56 follow-up](../development/issues/github-character-shadow-jitter.md#optional-pr-56-enhancement-direction-2026-11-09)
+proposes an additional Softened Original enhancement with a resolution-independent
+softness multiplier. It remains a design proposal with correctness/integration
+work pending; it is not included in the released two-mode setting.
 
 ## Try it
 
@@ -38,12 +47,12 @@ Small FPS presets use continuous antialiased image borders to avoid patch seams.
 | Window mode / size | Windowed or borderless fullscreen; current size, 1280 x 720, 1600 x 900, 1920 x 1080 or 2560 x 1440 |
 | Pause when inactive | Pause when the launcher loses focus |
 
-Apply saves and closes; Cancel discards edits. The native Windows title bar
-is the only title bar. Load/save errors appear in the content only when needed. **Rendering changes apply on the next game launch.** Window and
-pause preferences apply immediately when saved. This means stopping and starting
-the game, not restarting Windows or the launcher. The restart chip is hidden when
-no game is running. The original game controls aspect ratio; Borderless fullscreen
-is the supported fullscreen mode.
+In the Windows checkout, **Apply** updates the running game and closes the
+desktop Video window. **Cancel** discards its draft. Each change in the
+Start + Back controller menu applies immediately. Switching graphics devices
+can briefly interrupt drawing while the game retains its place. Older runtime
+bundles read renderer settings at launch. The original game controls aspect
+ratio. Borderless fullscreen is supported. [Live settings verification](../development/issues/live-frame-rate-settings.md)
 Opening this dialog during gameplay requests the existing cooperative pause;
 closing it releases that request. VSync off permits tearing. A Custom FPS value
 is a target/cap, not a guarantee that every scene can reach it.
@@ -76,6 +85,12 @@ invocation starts from the supplied save; the helper prints the new save folder.
 Advanced overrides are `JFG_VIDEO_CONFIG=<path>`,
 `JFG_EXPERIMENTAL_RENDER_FPS=0|60..1000|unlimited`, and `JFG_RENDER_VSYNC=0|1`.
 Normal launcher sessions sanitize inherited diagnostics and forward the profile.
+
+The November 15 [first-Mizar attack check](../development/issues/mizar-attack-interpolation.md)
+finds missing custom eye-tracer and direct-sprite ownership in v1.5.0. The
+v1.5.1 candidate adds qualified actor/lifetime bindings for those paths in all
+three regions. Binding, lifetime and bounded regional live history checks pass;
+owner visual acceptance and release remain pending. Body interpolation does not imply every attack's coverage.
 
 ## What was implemented
 
@@ -771,7 +786,39 @@ passes, including exclusions that preserve CPU-owned masks and unrelated texture
 USA/PAL/JP test saves now enter the Lupus night-vision pad room with the required
 goggles. The owner subsequently manually tested and approved the fix on USA, PAL
 and JP on November 8. The earlier pending visual-review status is superseded.
-Historical resolution/120 Hz phase evidence is not claimed as a fresh replay;
-this local acceptance is not a published release.
+Historical resolution/120 Hz phase evidence is not claimed as a fresh replay.
+The remedy is now released in v1.5.0; the owner-approved reply was posted and
+GitHub issue #51 closed November 9, with reopening offered if either effect still
+looks wrong. This status update adds no new gameplay verification.
 See [GH-051](../development/issues/github-nightvision-damage-presentation.md) and
 the [regional test-fixture correction](../development/issues/renderer-texture-fixture-layout.md).
+
+The v1.5.1 candidate passed its bounded USA/PAL/JP native lifecycle and Mizar
+matched-history checks. Windows/Proton capture and launcher/UI checks also pass;
+see the [qualification record](../releases/qualification-1.5.1.md) for limits.
+
+The owner reported smooth movement during a local USA Bog run at 120 FPS on November 22. Input delay remains under investigation. The first large change from one physical stick tilt reached Windows after 252 ms. The [timing investigation](../development/issues/github-flying-enemy-speed.md), [character plaque](../development/issues/character-selection-nameplate.md) and [weapon banner](../development/issues/weapon-banner-interpolation.md) track the three observations.
+
+The local enhanced Classic XInput candidate refreshes the mapped pad at the game's SDK read and retains the original SI submission as a fallback. Recording uses the original request tick. The USA Bog replay delivered identical player and controller values and displayed 119.80 distinct poses per second. A matched stick sample reached a visible movement in 165.36 ms, compared with 211.89 ms in the earlier profile. The character-select plaque and repeated weapon sprites now use their original draw data to identify adjacent poses. The clipping edge follows the same phase while the weapon list extends.
+
+The enhanced Classic XInput path retains short button presses across the original controller transfer. A 25-second ordinary Bog replay showed the first changed player position after 30.37 ms and the first broadly changed image after 132.32 ms from the later sample. The comparable earlier ordinary measurement was 211.89 ms from its original sample. The weapon selector’s backing and blue border tracked both extension and retraction on each recorded moving update.
+
+During a VI presentation the renderer retains the two original projected rain frames it is using. The guest can publish later weather while those intermediate images are displayed. Across two measured Bog scenes this retained 39 and 38 moving drops through every intermediate phase and reproduced all 12 reference images. The final measured 120 Hz Bog run displayed 119.60 distinct poses/s, with a 10.29 ms 99th-percentile interval and one 28.01 ms interval. The owner’s hands-on controller comparison remains open.
+
+In Bog, a switch between the two screen buffers can give the enhanced renderer rain from a later game update. Matching an earlier PC screenshot did not detect this. The current verification uses the colors written by the original rain routine and the framebuffer selected at the VI interrupt. Presentation from that field is under test.
+
+The local USA fixed-rate Play candidate now samples the original VI's selected progressive 320 x 240 RGB5551 framebuffer at its interrupt. Reading the same address again can reveal a new CPU-drawn image. All 311 and 349 high-contrast rain samples in two successive disputed Bog endpoints now agree with independently recorded original CPU writes. Their intermediate poses use the same previous and current rain images. The Juno plaque retained twelve verified poses, and the weapon banner's lower border retained all sixteen checked opening positions. The timing investigation also tracks a separate delay that accumulates when the guest catches up after loading.
+
+The local USA 120 FPS Bog controller build pairs the original VI screen with its decoded world and preserves both endpoints when retiring late intermediate poses. Two ordinary replays measured 78 and 92 ms from the game controller read to the first displayed movement. The longer walk retained all 392 source intervals and a 50.94 ms full-white flash, with one 43.17 ms gap. Two renderer candidates use the measured video interrupt clock to budget output poses. Varying the retirement of queued poses with the original update duration reduced the longer walk's worst frame to 10.51 ms. The three replayed inputs reached Windows later on that build. Live controller acceptance remains open in [issue 48](../development/issues/github-flying-enemy-speed.md).
+
+The local USA Classic XInput candidate samples the physical device at the original SDK consumer after accounting for already rendered poses. A clean Bog replay displayed all 3,021 poses at 120.00 FPS. Its first sampled stick change reached Windows in 91.03 ms. Physical response and owner acceptance are tracked in [issue 48](../development/issues/github-flying-enemy-speed.md).
+
+The current USA controller-play build measures how long the game takes to submit its next original screen after reading the controller. Compared with reserving a complete video field, the measured budget accepted input 4.6–6.4 ms later at the median relative to the same preceding displayed image. Three ordinary Bog replays showed all expected poses at 120 FPS. See [issue 48](../development/issues/github-flying-enemy-speed.md) for the independent input and Windows display measurements.
+
+On November 23 the owner reported good Classic controller response on the local USA Bog build at 120 FPS. Two presentation reports remain open from the same test. The four outer aiming strokes step during movement, and the icons and backing on the vertical weapon selector jump during repeated switches. [Controller timing](../development/issues/github-flying-enemy-speed.md), [aiming strokes](../development/issues/reticle-outline-interpolation.md), [weapon selector](../development/issues/weapon-banner-interpolation.md).
+
+The November 23 local USA Bog Play build reproduces the outer sight's additive line brush between native updates and preserves the weapon list's row positions when it rotates its sprite draw slots. All four sampled game-update endpoints were pixel-identical to the prior build. The opening border followed the previous travel in eleven shared samples, and the fully opened backing's grain refreshed independently on intermediate displays. The recorded Classic controller input reproduced the same player and ant transforms through both actions. Owner confirmation of the visuals is pending. [Aiming outline](../development/issues/reticle-outline-interpolation.md), [weapon banner](../development/issues/weapon-banner-interpolation.md).
+
+The local USA Bog Play build now moves the center of the aiming sight in screen space between native poses. This keeps it aligned with the four outer marks when a quick stick movement changes the sight's depth. The weapon selector also follows the original scroll across a row entering or leaving either edge. The controller replay verified 1,065 consecutive aim updates, 30 downward selections and 17 upward selections. On November 24 the owner confirmed the reticle fix and smooth slow weapon cycling. The selector still jumps during rapid cycling. [Aiming sight](../development/issues/reticle-outline-interpolation.md), [weapon selector](../development/issues/weapon-banner-interpolation.md).
+
+The weapon selector now follows the direction and distance shared by continuing guns when rapid presses replace artwork or scroll the clipped list by half a row or more. On November 24, the local USA Bog replay recovered all 66 previously missed gun positions. Both captured jumps now show movement between the original game images. The owner subsequently approved rapid cycling in the local Bog build. [Weapon selector](../development/issues/weapon-banner-interpolation.md).

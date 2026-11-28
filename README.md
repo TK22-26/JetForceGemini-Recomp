@@ -44,7 +44,7 @@ never uploaded. Original game content remains the property of its respective own
 | Playable campaign | Start-to-finish campaign run, original local multiplayer and optional content; native rendering, audio, saving and loading |
 | Modern controls | Optional mouse/keyboard and dual-stick controls for P1-P4, action bindings, separate camera/aim/scope tuning, original mapping alongside |
 | Cutscene skipping | During supported cinematics press A, B or Start to show the prompt, then hold A for one second; unsupported scripts retain playback |
-| Video options | Original/Custom/Unlimited presentation, VSync, adjustable blur and live fog strength; FPS changes take effect next game launch |
+| Video options | Live Original/Custom/Unlimited presentation, FPS cap, VSync, blur, fog and D3D12/Vulkan switching in the Windows checkout |
 | Live map and inventory | Optional companion windows with room geometry, objects, progression and locally extracted inventory artwork |
 | Optional Mods actions | Exit warps, health/enemy settings, weapon grants and Floyd unlock, with native eligibility and acknowledgement where applicable |
 | Launcher services | Settings, portable storage, local support ZIPs and optional stable-release update checks |

@@ -1,5 +1,6 @@
 #include "runtime_services.hpp"
 #include "gameplay_scopes.hpp"
+#include "jfg/renderer/presentation_policy.hpp"
 namespace jfg::boot::native::detail {
 void stop_pc_rumble(State& state) noexcept {
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
@@ -586,6 +587,14 @@ jfg::ControllerPortSample sample_keyboard_port(const State &state,std::size_t po
   auto sample=jfg::map_pc_keyboard(jfg::effective_pc_input(false,state.pc_input[port]),down);
   return sample;
 }
+jfg::ControllerPortSample classic_pad(const State& state, std::size_t port,
+    const jfg::StandardControllerSample& hardware) {
+  const auto mapped = jfg::map_pc_controller(state.controller_ports.mappings[port],
+      hardware, jfg::effective_pc_input(false, state.pc_input[port]), false);
+  return {mapped.buttons, static_cast<std::int8_t>(mapped.stick.x),
+      static_cast<std::int8_t>(mapped.stick.y), true};
+}
+
 void sample_controller_ports(State &state,bool discover_sdl) {
   const DiagnosticHostStage host_stage(state,"host-profile-devices");
   reload_controller_ports(state);
@@ -668,10 +677,7 @@ void sample_controller_ports(State &state,bool discover_sdl) {
     }
     if (device < 0 || !available[static_cast<std::size_t>(device)])
       continue;
-    const auto mapped=jfg::map_pc_controller(state.controller_ports.mappings[p],
-        hardware[static_cast<std::size_t>(device)],jfg::effective_pc_input(false,state.pc_input[p]),false);
-    sample = {mapped.buttons, static_cast<std::int8_t>(mapped.stick.x),
-              static_cast<std::int8_t>(mapped.stick.y), true};
+    sample = classic_pad(state, p, hardware[static_cast<std::size_t>(device)]);
 
   }
   state.cutscene_mapped_buttons=state.controller_ports.samples[0].buttons;
@@ -911,7 +917,130 @@ bool select_guest_menu(State& state, jfg::GuestMenuKind kind, int target) noexce
 [[noreturn]] void fail_closed_dispatch(State &state, std::string_view category,
                                       std::string_view operation, std::uint32_t guest_target);
 
-void sample_live_controller(State &state) noexcept {
+void finish_controller_record(State &state) noexcept {
+  if (!state.pending_controller_record) return;
+  const auto& event = *state.pending_controller_record;
+  const auto& pad = event.sample;
+  state.input_record << event.first_retrace << ',' << event.end_retrace << ','
+      << int(pad.connected) << ',' << std::hex << pad.buttons << std::dec << ','
+      << int(pad.stick_x) << ',' << int(pad.stick_y);
+  if (state.pc_record_extended)
+    state.input_record << ',' << int(pad.pc_mode) << ',' << pad.look_x << ',' << pad.look_y
+        << ',' << int(pad.modern_flags) << ',' << int(pad.menu_kind) << ',' << int(pad.menu_target) << ',' << int(pad.weapon_request) << ',' << int(pad.input_device);
+  state.input_record << '\n';
+  state.pending_controller_record.reset();
+}
+
+// Keep the original pad sample for every SI submission. An enhanced classic
+// controller can replace it at the SDK consumer while that same read is still
+// current. Device discovery, edge latches and gameplay actions run once per poll.
+bool native_pad_readout_active(State& state) noexcept {
+  if (!state.play_mode || !state.presentation_identity_enabled || state.poll_target ||
+      state.navigation_mod.enabled || state.modern_controls_active || state.cutscene_skip_release ||
+      state.cutscene_skip_scene.load(std::memory_order_acquire) ||
+      state.guest_menu.kind != jfg::GuestMenuKind::none) return false;
+  NativeGameMemory ram({state.rdram, kRdramSize});
+  const auto game = game_view(ram);
+  return game.u8(game_data_ref("globals.frontendMode")) == 16U &&
+      game.u8(game_data_ref("globals.pauseActive")) == 0;
+}
+
+void arm_controller_readout(State& state, bool submitted) noexcept {
+  if (submitted && native_pad_readout_active(state)) {
+    const bool replay = state.input_replay_loaded && state.input_replay_by_poll &&
+        !state.input_replay_recorded_time && !state.input_replay_gameplay_time;
+    const bool live = !state.input_replay_loaded && std::any_of(state.pc_devices.begin(),
+        state.pc_devices.end(), [](int device) { return device >= 0 && device < 4; });
+    if (replay || live) {
+      state.controller_readout = State::ControllerReadout{state.vi_retraces, state.mmio_trace->si_dma.transfers()};
+      return;
+    }
+  }
+  state.controller_button_history.fill({});
+  finish_controller_record(state);
+}
+
+void consume_controller_readout(State& state) noexcept {
+  if (!state.controller_readout) return;
+  const auto request = *state.controller_readout;
+  state.controller_readout.reset();
+  auto& si = state.mmio_trace->si_dma;
+  std::span<std::uint8_t> memory(state.rdram, kRdramSize);
+  if (request.transfer != si.transfers() || !si.has_controller_reply(memory) ||
+      !native_pad_readout_active(state)) {
+    state.controller_button_history.fill({});
+    finish_controller_record(state);
+    return;
+  }
+  // Acquire this reply after waiting for presentation capacity. The original
+  // guest transaction and Count are unchanged while the host thread waits.
+  const auto deadline_us = jfg::device_field_queue().input_deadline();
+  const auto before_input = std::chrono::steady_clock::now();
+  const auto deadline = std::chrono::steady_clock::time_point{
+      std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::microseconds(deadline_us))};
+  // A millisecond-rounded sleep can overshoot the reserved output slot at high
+  // refresh rates; prefer the high-resolution timer (AUDIT-20261124 A7).
+  if (before_input < deadline && !state.host_deadline_wait.until(deadline))
+    std::this_thread::sleep_until(deadline);
+  if (state.ground_trace_enabled) {
+    const auto stamp = [](auto time) { return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count()); };
+    state.flight_trace.event("ground-read-budget", {state.vi_retraces, stamp(before_input), deadline_us,
+        stamp(std::chrono::steady_clock::now())});
+  }
+  auto pads = state.controller_ports.samples;
+  std::array<State::ReadButtons,4> history{};
+  if (!state.input_replay_loaded) {
+    const auto root = GetAncestor(static_cast<HWND>(state.native_window), GA_ROOT);
+    const bool focused = root && root == GetForegroundWindow() &&
+        !GetPropW(root, L"JfgSettingsOpen") && !state.window_input.pending_focus_loss() && !state.pc_input_blocked;
+    for (std::size_t port = 0; port < pads.size(); ++port) {
+      const int device = state.pc_devices[port];
+      if (!pads[port].connected || device < 0 || device >= 4 || !state.pc_device_ready[port]) continue;
+      jfg::StandardControllerSample raw{};
+      // Presence belongs to the submitted transaction. A fresh disconnect
+      // contributes neutral input and is discovered on the next normal poll.
+      const auto submitted = pads[port].buttons;
+      pads[port] = {0,0,0,true};
+      if (focused && read_xinput_device(device, raw)) {
+        if (state.launcher_menu_shortcut) state.launcher_menu_chords[device].filter(raw);
+        auto fresh = classic_pad(state, port, raw);
+        const auto prior = state.controller_button_history[port];
+        fresh.buttons = jfg::buttons_at_controller_read(submitted, fresh.buttons,
+            prior.device == device ? prior.delivered : std::uint16_t{0});
+        pads[port] = fresh;
+        history[port] = {device, fresh.buttons};
+      }
+    }
+  }
+  const bool adopted = si.refresh_controller_reply(pads, memory);
+  if (adopted) {
+    state.controller_button_history = history;
+    const auto sampled = std::chrono::steady_clock::now().time_since_epoch();
+    jfg::device_field_queue().sampled(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(sampled).count()));
+  }
+  else state.controller_button_history.fill({});
+  if (adopted && state.pending_controller_record && !state.input_replay_loaded) {
+    auto& recorded = state.pending_controller_record->sample;
+    recorded.buttons = pads[0].buttons;
+    recorded.stick_x = pads[0].x;
+    recorded.stick_y = pads[0].y;
+  }
+  if (state.ground_trace_enabled) {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    state.flight_trace.event("ground-readout", {state.vi_retraces, request.vi, state.controller_samples,
+        unsigned(adopted), pads[0].buttons, static_cast<std::uint8_t>(pads[0].x),
+        static_cast<std::uint8_t>(pads[0].y),
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count())});
+  }
+  finish_controller_record(state);
+}
+
+void sample_live_controller(State &state, bool sdk_request) noexcept {
+  // A new request supersedes an unread transaction. Its recording retains
+  // the original request sample, including any separately recorded gesture.
+  finish_controller_record(state);
   const DiagnosticHostStage host_stage(state,"host-profile-input");
   {
     const auto input=state.window_input.consume_frame(state.host_keys,state.host_key_presses,state.exit_requested);
@@ -1284,18 +1413,26 @@ void sample_live_controller(State &state) noexcept {
   }
   sync_pc_rumble(state);
   trace_phase9_event(state, "input-poll", state.controller_samples);
+  if (state.ground_trace_enabled) {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    state.flight_trace.event("ground-pad", {state.vi_retraces, state.controller_samples,
+        static_cast<std::uint8_t>(state.latched_controller_stick_x),
+        static_cast<std::uint8_t>(state.latched_controller_stick_y), state.latched_controller_buttons,
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count())});
+  }
   // Record the effective packet and separate look channel, including an
   // explicitly requested replay-to-recording conversion for qualification.
   if (state.input_record.is_open()) {
-    state.input_record << state.vi_retraces << ',' << state.vi_retraces + 1U
-                       << ',' << (connected ? 1 : 0) << ',' << std::hex
-                       << recorded_buttons << std::dec << ',' << stick_x << ','
-                       << stick_y;
-    if(state.pc_record_extended) {
-      const auto &pc=state.pc_frames[0];
-      state.input_record << ',' << int(pc.pc_mode) << ',' << pc.look_x << ',' << pc.look_y << ',' << int(pc.modern_flags) << ',' << int(menu_kind) << ',' << int(menu_target) << ',' << int(pc.weapon_request) << ',' << int(connected ? pc.input_device : 0);
-    }
-    state.input_record << '\n';
+    auto sample = state.pc_frames[0];
+    sample.connected = connected;
+    if(!connected)sample.input_device=0;
+    sample.buttons = recorded_buttons;
+    sample.stick_x = static_cast<std::int8_t>(stick_x);
+    sample.stick_y = static_cast<std::int8_t>(stick_y);
+    sample.menu_kind = menu_kind;
+    sample.menu_target = menu_target;
+    state.pending_controller_record = jfg::InputReplayEvent{state.vi_retraces, state.vi_retraces + 1U, sample};
+    if (!sdk_request) finish_controller_record(state);
   }
   if (state.phase95_poll_trace.is_open()) {
     hle::GuestMemory memory({state.rdram, kRdramSize},

@@ -33,7 +33,7 @@ inline bool native_collision_in_fallback() noexcept { return false; }
 inline NativeCollisionCounters native_collision_counters() noexcept { return {}; }
 inline void native_collision_reset_max() noexcept {}
 inline bool native_collision_execute(NativeCollisionFunction* reference,
-    std::uint8_t* ram, recomp_context* cpu, NativeCollisionLayout layout, unsigned=32U, unsigned=128U) {
+    std::uint8_t* ram, recomp_context* cpu, NativeCollisionLayout, unsigned=32U, unsigned=128U) {
   reference(ram,cpu);
   return false;
 }

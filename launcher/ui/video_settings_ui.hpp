@@ -18,7 +18,7 @@ struct Ui final : Rml::EventListener {
   Rml::ElementDocument *doc = nullptr;
   Settings saved{}, draft{};
   bool updating = false, failedLoad = false, running = false,
-       pendingRestart = false;
+       legacyRenderer = false, pendingRestart = false;
   std::string fpsText = "60", error, search;
   unsigned activeTab = 0;
   std::function<bool(const Settings &)> save;
@@ -58,6 +58,7 @@ struct Ui final : Rml::EventListener {
     saved.fullscreen = (state & 1) != 0;
     saved.pause_inactive = (state & 2) != 0;
     running = (state & 4) != 0;
+    legacyRenderer = running && (state & 8) == 0;
     saved.actor_lod=jfg::load_actor_lod(profile).value_or(jfg::ActorLod::original);
     saved.shadows=jfg::load_shadow_quality(profile).value_or(jfg::ShadowQuality::original);
     draft = saved;
@@ -166,7 +167,7 @@ struct Ui final : Rml::EventListener {
              "display's refresh rate.";
     text("video-fps-hint", hint);
     const bool renderDirty = !sameRender(draft.rendering, saved.rendering);
-    el("video-restart")->SetProperty("display", running && (renderDirty || pendingRestart) ? "block" : "none");
+    el("video-restart")->SetProperty("display", legacyRenderer && running && (renderDirty || pendingRestart) ? "block" : "none");
     el("video-restart")->SetClass("pending", renderDirty || pendingRestart);
     text("video-restart", renderDirty || pendingRestart
                               ? "Restart game to apply"
@@ -244,7 +245,7 @@ struct Ui final : Rml::EventListener {
       refresh();
       return false;
     }
-    pendingRestart |= running && renderingChanged;
+    pendingRestart |= legacyRenderer && running && renderingChanged;
     saved = draft;
     fpsText = std::to_string(draft.rendering.fps);
     error.clear();

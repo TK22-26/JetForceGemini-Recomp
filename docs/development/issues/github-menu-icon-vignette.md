@@ -1,8 +1,26 @@
 # GH-057: Menu icons show grey boxes in widescreen; title vignette edge is stepped instead of smooth
 
-Status: Current local fixes reverified with renderer checks and USA widescreen captures; owner visual acceptance pending; unreleased.
+Status: corrections released in v1.5.0; approved reply posted and GitHub issue closed November 9 at the owner's direction, with reopening offered if either problem remains. Existing renderer checks and USA widescreen captures retain their scope; no new owner/reporter visual acceptance is inferred.
 
 Source: [Menu icons show grey boxes in widescreen; title vignette edge is stepped instead of smooth](https://github.com/TK22-26/JetForceGemini-Recomp/issues/57). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
+
+## Current resolution and GitHub disposition
+
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0)
+includes the scoped menu-icon alpha correction and upscale-only title vignette
+filter. The icon diagnosis remains credited to the reporter. Recorded renderer
+checks and actual USA widescreen captures show transparent outer icon borders
+and a smooth vignette; their regional and hardware limits remain unchanged.
+
+On November 9 the owner explicitly directed closure with an option to reopen,
+superseding the proposed keep-open disposition. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/57#issuecomment-6734949569)
+credits the diagnosis, describes the released corrections and invites a comment
+if either symptom remains, with reopening offered. It also says the open PRs will
+be reviewed soon; this is not a claim that a PR was approved or merged. GitHub
+closure was verified. No new owner visual test, affected-reporter acceptance or
+PAL/JP capture is inferred. Earlier pending-review and unreleased entries below
+retain their historical context.
 
 ## Reported symptoms and reproduction
 

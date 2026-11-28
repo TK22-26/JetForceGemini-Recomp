@@ -20,7 +20,7 @@ from typing import Any, Iterator
 from scripts.autonomy import progress_guard
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 ACTIVE = ("leased", "running", "verifying")
 STATES = ("queued", *ACTIVE, "passed", "failed", "blocked")
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
@@ -112,14 +112,16 @@ class JobStore:
     def _migrate(self) -> None:
         with self._write() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, SCHEMA_VERSION):
+            if version not in (0, 1, 2, 3, SCHEMA_VERSION):
                 raise JobStoreError(f"unsupported job-store schema version {version}")
             if version == SCHEMA_VERSION:
                 return
-            if version in (1, 2):
+            if version in (1, 2, 3):
                 if version == 1:
                     progress_guard.install(db)
-                progress_guard.install_continuations(db)
+                if version <= 2:
+                    progress_guard.install_continuations(db)
+                progress_guard.install_renewals(db)
                 db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 return
             db.execute("""CREATE TABLE jobs (
@@ -160,6 +162,7 @@ class JobStore:
             db.execute("CREATE INDEX jobs_state_order ON jobs(state,created_at,job_id)")
             progress_guard.install(db)
             progress_guard.install_continuations(db)
+            progress_guard.install_renewals(db)
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def enqueue(self, spec: JobSpec, *, now: float | None = None) -> None:
@@ -227,9 +230,13 @@ class JobStore:
             (row["job_id"], number, owner, token, timestamp))
         db.execute("INSERT INTO resource_locks(resource,job_id,token) VALUES (?,?,?)",
                    (row["resource"], row["job_id"], token))
-        progress_guard.started(db, row["job_id"], token, timestamp)
+        until = timestamp + ttl
+        renewal_deadline = progress_guard.started(db, row["job_id"], token, timestamp)
+        if renewal_deadline is not None and renewal_deadline < until:
+            until = renewal_deadline
+            db.execute("UPDATE jobs SET lease_until=? WHERE job_id=?", (until, row["job_id"]))
         return {"job_id": row["job_id"], "attempt": number,
-                "token": token, "lease_until": timestamp + ttl,
+                "token": token, "lease_until": until,
                 "resource": row["resource"], "spec": spec}
 
     def lease_next(self, owner: str, *, ttl: float = 300,
@@ -292,8 +299,10 @@ class JobStore:
         timestamp = time.time() if now is None else now
         with self._write() as db:
             self._active_job(db, job_id, token, timestamp)
-            progress_guard.heartbeat(db, token, timestamp)
+            renewal_deadline = progress_guard.heartbeat(db, token, timestamp)
             until = timestamp + ttl
+            if renewal_deadline is not None:
+                until = min(until, renewal_deadline)
             db.execute("""UPDATE jobs SET lease_until=?,heartbeat_at=?,updated_at=?
                 WHERE job_id=?""", (until, timestamp, timestamp, job_id))
             return until

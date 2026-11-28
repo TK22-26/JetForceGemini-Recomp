@@ -1,5 +1,8 @@
 #include "native/runtime_services.hpp"
 #include "native/process_supervisor.hpp"
+#if defined(_WIN32)
+#include "jfg/runtime/support_wer.hpp"
+#endif
 #ifdef JFG_ORIGINAL_RSP_PIPELINE
 #include <intrin.h>
 #endif
@@ -176,6 +179,42 @@ int run_child(const char *path, const unsigned retrace_target,
         {state.navigation_output/L"give-weapons.txt",128U},
         {state.navigation_output/L"give-floyd.txt",128U}});
   }
+  wchar_t flight_path[32768]{};
+  const auto flight_length = GetEnvironmentVariableW(L"JFG_FLIGHT_TIMING_TRACE", flight_path, 32768U);
+  wchar_t ground_path[32768]{};
+  const auto ground_length = GetEnvironmentVariableW(L"JFG_GROUND_TIMING_TRACE", ground_path, 32768U);
+  char workload_flag[2]{};
+  const auto workload_length = GetEnvironmentVariableA("JFG_GROUND_WORKLOAD_TRACE", workload_flag, 2U);
+  if (workload_length && (!ground_length || workload_length != 1U || workload_flag[0] != '1')) {
+    std::fputs("Workload capture requires JFG_GROUND_TIMING_TRACE and JFG_GROUND_WORKLOAD_TRACE=1\n", stderr);
+    return 3;
+  }
+  wchar_t scene_path[32768]{};
+  const auto scene_length = GetEnvironmentVariableW(L"JFG_SCENE_TIMING_TRACE", scene_path, 32768U);
+  if (flight_length || ground_length || scene_length) {
+    if (flight_length >= 32768U || ground_length >= 32768U || scene_length >= 32768U ||
+        (flight_length && (ground_length || scene_length)) ||
+        (ground_length && scene_length && std::filesystem::path(ground_path) != scene_path) ||
+        jfg::game::linked::descriptor.revision != "jfg-us-r0") {
+      std::fputs("Timing capture requires one private trace path and the NTSC-U runtime\n", stderr);
+      return 3;
+    }
+    // Ground callbacks and scene events can share one timestamped stream.
+    const auto* trace_path = scene_length ? scene_path : ground_length ? ground_path : flight_path;
+    if (!state.flight_trace.open(std::filesystem::path(trace_path), 8U*1024U*1024U, true)) return 3;
+    state.ground_trace_enabled = ground_length != 0;
+    state.ground_workload_enabled = workload_length != 0;
+    state.flight_trace_enabled = flight_length || ground_length;
+    if (state.flight_trace_enabled)
+      state.flight_trace.event(ground_length ? "ground-session" : "flight-session", {1});
+  }
+  if (scene_length) {
+    state.scene_trace_enabled = true;
+    wchar_t memory_flag[2]{};
+    const auto length = GetEnvironmentVariableW(L"JFG_RSP_MEMORY_TRACE", memory_flag, 2);
+    if (length && (length != 1 || memory_flag[0] != L'1')) return 3;
+    state.rdram_trace_enabled = length == 1;
+  }
   char memory_trace_flag[2]{};
   const auto memory_trace_length=GetEnvironmentVariableA("JFG_GAMEPLAY_TRACE_MEMORY",memory_trace_flag,2U);
   if(memory_trace_length!=0U && (memory_trace_length!=1U || memory_trace_flag[0]!='1'))return 3;
@@ -274,6 +313,8 @@ int run_child(const char *path, const unsigned retrace_target,
   if (state.guest_leaf_probe)
     state.tlb_registers = jfg::boot::TlbRegisters32::observed_mupen_boot();
   (void)SetUnhandledExceptionFilter(child_exception_filter);
+  // Fast-fail capture through Windows Error Reporting when the parent chose it.
+  (void)jfg::support_wer_register();
 #endif
   state.retrace_target =
       play_mode || poll_target != 0U
@@ -1399,7 +1440,29 @@ int run_child(const char *path, const unsigned retrace_target,
       (flight_adapter_length && (flight_adapter_length!=1U || flight_adapter_flag[0]!='0')) ||
       ((recovery_length || flight_adapter_length) && !state.diagnostic_host_clock_requested)) return 3;
   state.diagnostic_native_recovery_enabled=recovery_length==0U;
-  state.flying_motion_adapter_enabled=flight_adapter_length==0U;
+  char original_rsp_flag[2]{};
+  const auto rsp_flag_length = GetEnvironmentVariableA("JFG_DIAGNOSTIC_ORIGINAL_RSP", original_rsp_flag, 2U);
+  if (rsp_flag_length || device_play_clock) {
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+    if ((rsp_flag_length && (rsp_flag_length != 1 || original_rsp_flag[0] != '1')) || !play_mode ||
+        (!state.diagnostic_host_clock_requested && !reference_play_clock)) return 3;
+    if (!supports_rsp_instructions()) {
+      std::fputs("Original RSP timing requires SSSE3 and SSE4.1\n", stderr);
+      return 3;
+    }
+    state.original_rsp_enabled = true;
+    if (!state.diagnostic_host_clock_requested) state.host_audio.enable_clocked_playback();
+    state.rdram_banks = state.cpu_bus_traffic.data();
+    char contention_flag[2]{};
+    const auto contention_length = GetEnvironmentVariableA(
+        "JFG_DIAGNOSTIC_RDRAM_CONTENTION", contention_flag, 2U);
+    if (contention_length && (contention_length != 1U || contention_flag[0] != '1')) return 3;
+    state.rdram_contention_lockstep = contention_length == 1U;
+#else
+    return 3;
+#endif
+  }
+  state.flying_motion_adapter_enabled = flight_adapter_length == 0U && !state.original_rsp_enabled;
 
   char native_span_flag[2]{};
   const auto native_span_length = GetEnvironmentVariableA("JFG_DIAGNOSTIC_NATIVE_SPANS",native_span_flag,2U);
@@ -1421,11 +1484,11 @@ int run_child(const char *path, const unsigned retrace_target,
   char direct_sp_flag[2]{};
   const auto direct_sp_length=GetEnvironmentVariableA("JFG_DIAGNOSTIC_DIRECT_SP_ACCESS",direct_sp_flag,2U);
   if(direct_sp_length && (direct_sp_length!=1U || (direct_sp_flag[0]!='0' && direct_sp_flag[0]!='1')))return 3;
-  state.mmio_trace->direct_sp_access=direct_sp_length==1U && direct_sp_flag[0]=='1';
+  state.mmio_trace->direct_sp_access=direct_sp_length ? direct_sp_flag[0]=='1' : device_play_clock;
   char direct_mi_flag[2]{};
   const auto direct_mi_length=GetEnvironmentVariableA("JFG_DIAGNOSTIC_DIRECT_MI_MASK_ACCESS",direct_mi_flag,2U);
   if(direct_mi_length && (direct_mi_length!=1U || (direct_mi_flag[0]!='0' && direct_mi_flag[0]!='1')))return 3;
-  state.mmio_trace->direct_mi_mask_access=direct_mi_length==1U && direct_mi_flag[0]=='1';
+  state.mmio_trace->direct_mi_mask_access=direct_mi_length ? direct_mi_flag[0]=='1' : (device_play_clock && state.mmio_trace->direct_sp_access);
   if(state.mmio_trace->direct_mi_mask_access && !state.mmio_trace->direct_sp_access)return 3;
 
 
@@ -1497,6 +1560,48 @@ int run_child(const char *path, const unsigned retrace_target,
   if(host_stage_length && (host_stage_length!=1U || host_stage_flag[0]!='1' ||
       !state.gameplay_trace || !state.input_replay_loaded))return 3;
   state.diagnostic_host_stages=host_stage_length==1U;
+  char trace_calls_text[200]{};
+  const auto trace_calls_length=GetEnvironmentVariableA("JFG_DIAGNOSTIC_TRACE_CALLS",trace_calls_text,200U);
+  if(trace_calls_length) {
+    if(trace_calls_length>=200U || !state.gameplay_trace)return 3;
+    const char* cursor=trace_calls_text;const char* const end=trace_calls_text+trace_calls_length;
+    while(cursor<end) {
+      std::uint32_t address=0;
+      const auto parsed=std::from_chars(cursor,end,address,16);
+      if(parsed.ec!=std::errc{} || state.diagnostic_trace_calls.size()>=16U)return 3;
+      state.diagnostic_trace_calls.push_back(address);
+      cursor=parsed.ptr;
+      if(cursor<end) {if(*cursor!=',')return 3;++cursor;}
+    }
+  }
+  char scope_calls_text[200]{};
+  const auto scope_calls_length=GetEnvironmentVariableA("JFG_DIAGNOSTIC_SCOPE_CALLS",scope_calls_text,200U);
+  if(scope_calls_length) {
+    if(scope_calls_length>=200U || !state.gameplay_trace)return 3;
+    const char* cursor=scope_calls_text;const char* const end=scope_calls_text+scope_calls_length;
+    while(cursor<end) {
+      std::uint32_t address=0;
+      const auto parsed=std::from_chars(cursor,end,address,16);
+      if(parsed.ec!=std::errc{} || state.diagnostic_scope_calls.size()>=16U)return 3;
+      state.diagnostic_scope_calls.push_back(address);
+      cursor=parsed.ptr;
+      if(cursor<end) {if(*cursor!=',')return 3;++cursor;}
+    }
+  }
+  char print_types_text[64]{};
+  const auto print_types_length=GetEnvironmentVariableA("JFG_DIAGNOSTIC_PRINT_TYPES",print_types_text,64U);
+  if(print_types_length) {
+    if(print_types_length>=64U || !state.gameplay_trace)return 3;
+    const char* cursor=print_types_text;const char* const end=print_types_text+print_types_length;
+    while(cursor<end) {
+      std::uint16_t type=0;
+      const auto parsed=std::from_chars(cursor,end,type);
+      if(parsed.ec!=std::errc{} || state.diagnostic_print_types.size()>=8U)return 3;
+      state.diagnostic_print_types.push_back(type);
+      cursor=parsed.ptr;
+      if(cursor<end) {if(*cursor!=',')return 3;++cursor;}
+    }
+  }
   char mmio_profile_flag[2]{};
   const auto mmio_profile_length=GetEnvironmentVariableA("JFG_DIAGNOSTIC_MMIO_PROFILE",mmio_profile_flag,2U);
   if(mmio_profile_length!=0U && (mmio_profile_length!=1U || mmio_profile_flag[0]!='1' ||
@@ -1752,7 +1857,9 @@ int run_child(const char *path, const unsigned retrace_target,
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
       state.guest_transport->enable_timing(state.diagnostic_cpu_costs || state.diagnostic_function_profile!=0U || state.diagnostic_update_cycles);
       char fiber_flag[2]{};
-      if (GetEnvironmentVariableA("JFG_DIAGNOSTIC_FIBER_TRANSPORT",fiber_flag,2U)==1U && fiber_flag[0]=='1') {
+      const auto fiber_override = GetEnvironmentVariableA("JFG_DIAGNOSTIC_FIBER_TRANSPORT", fiber_flag, 2U);
+      if ((fiber_override == 0U && state.play_mode && state.original_os_host_pacing) ||
+          (fiber_override == 1U && fiber_flag[0] == '1')) {
         state.guest_transport->set_fiber_mode(true);
         jfg::support_event("transport=windows-fibers");
         jfg::support_event("profiling=per-fiber-cycles-high-bit-participant");

@@ -90,20 +90,21 @@ function(jfg_video_patch_workload)
                     }
                     // Add total time the frame took to render.]=])
 
-    jfg_video_replace([=[                            skipWorkloadNow = ((frame + 1) < displayFrames) && (writeCursor != threadCursor);]=] [=[                            bool nextScene = (writeCursor != threadCursor);
-                            if (nextScene) {
-                                // Small shadow-only passes between VIs must not end
-                                // a scene's interpolation halfway through at any rate.
-                                // A queued scene or unknown workload still takes priority.
-                                nextScene = false;
-                                uint32_t next = threadCursor;
-                                while (next != writeCursor) {
-                                    const auto snapshot = jfg::presentation_snapshot(&workloads[next]);
-                                    if (!snapshot || snapshot->scene) { nextScene = true; break; }
-                                    next = (next + 1U) % uint32_t(workloads.size());
-                                }
-                            }
-                            skipWorkloadNow = ((frame + 1) < displayFrames) && nextScene;]=])
+    jfg_video_replace([=[                            skipWorkloadNow = ((frame + 1) < displayFrames) && (writeCursor != threadCursor);]=] [=[                            for (uint32_t next = threadCursor; frame + 1U < displayFrames &&
+                                    next != writeCursor; next = (next + 1U) % uint32_t(workloads.size())) {
+                                const auto queued = jfg::presentation_snapshot(&workloads[next]);
+                                if (queued && !queued->scene) continue;
+                                const bool continuous = !jfgUnlimited && !jfgOffscreen && jfgSnapshot &&
+                                    jfgSnapshot->source_interval && queued && !queued->defer_to_blur &&
+                                    queued->source_interval && queued->source_interval.rate == jfgInterval.rate &&
+                                    queued->tick > jfgSnapshot->tick &&
+                                    queued->tick - jfgSnapshot->tick == queued->source_interval.ticks;
+                                // The frame just rendered is already in renderTimeTotalMicro.
+                                skipWorkloadNow = !continuous || !jfg::remaining_poses_fit(jfgInterval,
+                                    workloadTimer.elapsedMicroseconds(), renderTimeTotalMicro,
+                                    framesRendered + 1U, displayFrames - frame - 1U);
+                                break;
+                            }]=])
     jfg_video_replace([=[            // Limit the target rate to the rate detected by the swap chain.
             if ((ext.sharedResources->swapChainRate > 0) && (workloadConfig.targetRate > ext.sharedResources->swapChainRate)) {
                 workloadConfig.targetRate = ext.sharedResources->swapChainRate;
@@ -209,10 +210,35 @@ endfunction()
 
 function(jfg_video_patch_present)
     jfg_video_patch_cursor(PresentQueue Present presents presentThreadRunning)
+    jfg_video_replace([=[frameCountersNextPresented = frameCounters.presented + 1;]=]
+        [=[frameCountersNextPresented = frameCounters.presented + jfgExpired + 1U;]=])
     jfg_video_replace([=[        for (int32_t i = 0; i < framesToPresent; i++) {]=] [=[        for (int32_t i = 0; i < framesToPresent; i++) {
+            unsigned jfgExpired = 0U;
+            // Keep the first output and the exact endpoint. At a load or a
+            // catch-up burst the guest can select a newer visible field while
+            // some intermediate poses of this older request are still queued.
+            if (i > 0 && i + 1 < framesToPresent && jfgSequenceInterval && !present.paused &&
+                !present.debuggerFramebuffer.view && !jfgRepeatCompleted &&
+                !jfg::presentation_unlimited_requested() &&
+                !jfg::presentation_capture_pending().load(std::memory_order_acquire)) {
+                int32_t lastAvailable;
+                {
+                    const std::scoped_lock lock(ext.sharedResources->interpolatedMutex);
+                    lastAvailable = int32_t(frameCounters.available) - int32_t(usingMSAA);
+                }
+                const auto remaining = std::max(0, std::min(framesToPresent - 1, lastAvailable) - i);
+                const auto missed = jfg::device_field_queue().expired_intermediates(
+                    present.presentId, jfg::frame_clock_us(), targetRate, unsigned(remaining));
+                if (missed) {
+                    jfg::trace_interpolation("device-field-expired", jfgSequenceTick, viOriginalRate,
+                        targetRate, unsigned(i), unsigned(framesToPresent), 0.0f, present.presentId, missed);
+                    jfgExpired = missed;
+                    i += int32_t(missed);
+                }
+            }
             const auto nextTick = !present.paused && !jfgRepeatCompleted && framesToPresent > 1 &&
                 !jfg::presentation_capture_pending().load(std::memory_order_acquire)
-                ? jfg::presentation_next_scene_due(jfgSequenceTick, unsigned(i), targetRate) : 0U;
+                ? jfg::presentation_next_scene_due(jfgSequenceTick, unsigned(i), targetRate, jfgSequenceInterval) : 0U;
             if (nextTick) {
                 // A queued newer scene owns this part of the timeline. Holding
                 // the old estimate blocks its shadow passes and feeds a slow
@@ -228,56 +254,105 @@ function(jfg_video_patch_present)
                 break;
             }]=])
 
+    # A backlog can contain two VIs naming a single interpolation sequence.
+    # waitForWorkloadId publishes that sequence before this decision. An
+    # empty superseded request can release its queue slot without marking the
+    # bank consumed. A request carrying CPU framebuffer edits still draws.
+    jfg_video_replace([=[                skipPresent = skipPresent || ext.swapChain->isEmpty();]=]
+        [=[                const bool emptySwapChain = ext.swapChain->isEmpty();]=])
     jfg_video_replace([=[                if (skipPresent) {
-                    skipInterpolation();]=] [=[                if (skipPresent) {
-                    jfg::trace_interpolation("cpu-present-skipped", present.presentId,
+                    skipInterpolation();]=] [=[                auto action = jfg::QueuedPresentation::display;
+                if (skipPresent || emptySwapChain) {
+                    const auto& counters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
+                    bool sameRequest = false;
+                    if (skipPresent && !emptySwapChain) {
+                        const std::scoped_lock lock(cursorMutex);
+                        const auto& next = presents[threadCursor];
+                        sameRequest = next.workloadId == present.workloadId && !(next.screenVI != present.screenVI);
+                    }
+                    action = jfg::queued_presentation(emptySwapChain, present.paused, counters.count,
+                        !present.fbOperations.empty(), sameRequest);
+                }
+                if (action != jfg::QueuedPresentation::display) {
+                    jfg::trace_interpolation(action == jfg::QueuedPresentation::skip_request ?
+                        "vi-request-superseded" : "cpu-present-skipped", present.presentId,
                         present.screenVI.fbAddress(), present.fbOperations.size(), 0U, 0U, 0.0f,
                         present.workloadId, 0U);
-                    skipInterpolation();]=])
+                    if (action == jfg::QueuedPresentation::skip_sequence) skipInterpolation();]=])
 
     jfg_video_replace([=[#include "rt64_present_queue.h"]=] [=[#include "rt64_present_queue.h"
-#include "rt64_cpu_overlay.hpp"]=])
+#include "rt64_cpu_overlay.hpp"
+#include "rt64_rain_overlay.hpp"]=])
     jfg_video_replace([=[        RenderTarget *colorTarget = nullptr;]=] [=[        RenderTarget *colorTarget = nullptr;
-        std::shared_ptr<const jfg::CpuOverlayFrame> jfgCpuOverlay;]=])
+        std::shared_ptr<const jfg::CpuOverlayFrame> jfgCpuOverlay;
+        jfg::rain::PresentedRainInterval jfgRainInterval;
+        jfg::reticle::PresentedInterval jfgReticleInterval;
+        uint32_t jfgSceneAddress = 0;
+        struct AppliedEdit { uint64_t request = 0, scene = 0; };
+        static thread_local AppliedEdit jfgAppliedEdit;
+        const auto jfgPriorEdit = jfgAppliedEdit;
+        jfgAppliedEdit = {};]=])
 
     jfg_video_replace([=[                commandList->begin();
                 commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::COLOR_WRITE));]=] [=[                commandList->begin();
                 bool jfgPresentOverlayApplied = false;
-                // Texture allocations are padded to 32 pixels; the visible
-                // framebuffer dimensions remain 320x240.
-                // VI-time CPU writes use a different pool than submit-time
-                // writes. Its entries remain owned by this Present until this
-                // entire sequence finishes, including the GPU fence per output.
-                if (presentationMode == EnhancementConfiguration::Presentation::Mode::SkipBuffering &&
+                auto& jfgRain = jfg::rain_overlay_renderer();
+                jfgRain.begin_image();
+                const auto jfgApplyChanges = [&](const FramebufferChange& changes, uint32_t address) {
+                    if (frameCounters.count>1U && !jfgRepeatCompleted && !present.paused && !present.debuggerFramebuffer.view &&
+                        jfgRain.draw(ext.presentGraphicsWorker, ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12,
+                            *colorTarget, changes, address, jfgOutputSample.tick, jfgOutputSample.alpha, jfgRainInterval, jfgReticleInterval)) return;
+                    colorTarget->copyFromChanges(ext.presentGraphicsWorker, changes, 320U, 240U, 0U, ext.shaderLibrary);
+                };
+                const bool jfgScreenEdits = presentationMode == EnhancementConfiguration::Presentation::Mode::SkipBuffering &&
                     !jfg::diagnostic_present_overlay_baseline() && colorTarget && !colorTarget->isEmpty() &&
                     present.screenVI.fbSiz() == G_IM_SIZ_16b &&
-                    present.screenVI.fbSize().x == 320U && present.screenVI.fbSize().y == 240U) {
+                    present.screenVI.fbSize().x == 320U && present.screenVI.fbSize().y == 240U;
+                const auto applyScreenChanges = [&](const Present& request) {
+                    bool applied = false;
                     const std::scoped_lock changesLock(screenFbChangePoolMutex);
-                    for (const auto& operation : present.fbOperations) {
+                    for (const auto& operation : request.fbOperations) {
                         if (operation.type != FramebufferOperation::Type::WriteChanges ||
-                            operation.writeChanges.address != present.screenVI.fbAddress()) continue;
+                            operation.writeChanges.address != request.screenVI.fbAddress()) continue;
                         const auto* changes = screenFbChangePool.get(operation.writeChanges.id);
                         if (!changes || !changes->used || changes->type != FramebufferChange::Type::Color ||
                             changes->width < 320U || changes->height < 240U) continue;
-                        colorTarget->copyFromChanges(ext.presentGraphicsWorker, *changes,
-                            320U, 240U, 0U, ext.shaderLibrary);
-                        jfgPresentOverlayApplied = true;
+                        jfgApplyChanges(*changes, operation.writeChanges.address);
+                        applied = true;
                         jfg::trace_interpolation("cpu-present-overlay", jfgOutputSample.tick,
-                            present.screenVI.fbAddress(), operation.writeChanges.address, unsigned(i),
-                            frameCounters.count, jfgOutputSample.alpha, present.presentId, operation.writeChanges.id);
+                            request.screenVI.fbAddress(), operation.writeChanges.address, unsigned(i),
+                            frameCounters.count, jfgOutputSample.alpha, request.presentId, operation.writeChanges.id);
                     }
-                }
+                    return applied;
+                };
+                if (jfgScreenEdits && !present.fbOperations.empty())
+                    jfgPresentOverlayApplied = applyScreenChanges(present);
+                // With unsynchronized swaps a VI can repaint a completed pose
+                // immediately. Charging this sparse CPU edit another animation
+                // period freezes movement for two slots at either 60 or 120 Hz.
+                jfgEditRefresh = jfgPresentOverlayApplied && jfgRepeatCompleted && jfgRepeatHasTarget &&
+                    !present.paused && !present.debuggerFramebuffer.view && !jfg::presentation_vsync() &&
+                    frameCounters.count != jfg::kUnlimitedPresentation && present.fbOperations.size() == 1U &&
+                    !jfg::presentation_capture_pending().load(std::memory_order_acquire);
                 // A fresh VI mask supersedes an older cached mask; do not
                 // leave two reticles when the cursor moves between updates.
                 if (!jfgPresentOverlayApplied && jfgCpuOverlay && colorTarget && !colorTarget->isEmpty()) {
                     const auto* changes = jfgCpuOverlay->pool.get(jfgCpuOverlay->id);
                     if (changes) {
-                        colorTarget->copyFromChanges(ext.presentGraphicsWorker, *changes,
-                            jfgCpuOverlay->width, jfgCpuOverlay->height, 0U, ext.shaderLibrary);
+                        jfgApplyChanges(*changes, jfgCpuOverlay->address);
                         jfg::trace_interpolation("cpu-overlay-presented", jfgOutputSample.tick,
                             present.screenVI.fbAddress(), jfgCpuOverlay->address, unsigned(i),
                             frameCounters.count, jfgOutputSample.alpha, jfgCpuOverlay->tick, 0U);
                     }
+                }
+                // A later sparse change only covers its dirty pixels. First apply all
+                // current changes above, including a retained submit-time edit.
+                if (jfgScreenEdits && !present.paused && !jfgRepeatCompleted && framesToPresent > 1 &&
+                    i + 1 == framesToPresent && jfgOutputSample.count != jfg::kUnlimitedPresentation &&
+                    jfgOutputSample.frame + 1U == jfgOutputSample.count &&
+                    !jfg::presentation_capture_pending().load(std::memory_order_acquire)) {
+                    const auto* next = jfg::endpoint_cpu_edit(*this, present, jfgSceneAddress, jfgOutputSample.tick);
+                    if (next && applyScreenChanges(*next)) jfgAppliedRequest = next->presentId;
                 }
                 commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::COLOR_WRITE));]=])
 
@@ -309,7 +384,9 @@ function(jfg_video_patch_present)
                                     0.0f, operation.writeChanges.id, 0U);
                         }
                     }
-                    if (jfgRepeatCompleted && !present.paused && present.fbOperations.empty() && !jfgCaptureRequested &&
+                    const bool jfgEditDisplayed = jfgPriorEdit.request == present.presentId &&
+                        jfgPriorEdit.scene == jfgSequenceTick && jfgPriorEdit.request != 0;
+                    if (jfgRepeatCompleted && !present.paused && (present.fbOperations.empty() || jfgEditDisplayed) && !jfgCaptureRequested &&
                         frameCounters.count != jfg::kUnlimitedPresentation) {
                         // CPU framebuffer writes are real new content, not a
                         // redundant VI; preserve their existing presentation path.
@@ -347,6 +424,7 @@ function(jfg_video_patch_present)
                     lockedWorkloadMutex = true;
                     ext.sharedResources->workloadMutex.lock();
                 }
+                jfgSceneAddress = presentFb->addressStart;
                 RenderTargetKey colorTargetKey(presentFb->addressStart, presentFb->width, presentFb->siz, Framebuffer::Type::Color);]=])
     jfg_video_replace([=[                if (!present.paused && (viHistory.top().vi != present.screenVI)) {
                     viHistory.pushVI(present.screenVI, viFb->width);]=] [=[                if (jfgRepeatHasTarget) {
@@ -380,9 +458,16 @@ function(jfg_video_patch_present)
                 }
                 if (!present.paused && (viHistory.top().vi != present.screenVI)) {
                     viHistory.pushVI(present.screenVI, viFb->width);]=])
-    jfg_video_replace([=[        // Since the swap chain might not need a resize right away, detect present wait.]=] [=[        ext.swapChain->setVsyncEnabled(jfg::presentation_vsync());
+    jfg_video_replace([=[        // Since the swap chain might not need a resize right away, detect present wait.]=] [=[        bool appliedVsync = jfg::presentation_vsync();
+        ext.swapChain->setVsyncEnabled(appliedVsync);
         // Since the swap chain might not need a resize right away, detect present wait.]=])
-    jfg_video_replace([=[                if ((presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {]=] [=[                if (!jfg::presentation_unlimited() && (presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {]=])
+    jfg_video_replace([=[                const bool needsResize = ext.swapChain->needsResize() || !swapChainValid;]=] [=[                const bool requestedVsync = jfg::presentation_vsync();
+                if (requestedVsync != appliedVsync) {
+                    ext.swapChain->setVsyncEnabled(requestedVsync);
+                    appliedVsync = requestedVsync;
+                }
+                const bool needsResize = ext.swapChain->needsResize() || !swapChainValid;]=])
+    jfg_video_replace([=[                if ((presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {]=] [=[                if (!jfgEditRefresh && !jfg::presentation_unlimited() && (presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {]=])
     jfg_video_replace([=[                if (presentWaitEnabled) {]=] [=[                if (presentWaitEnabled && jfg::presentation_vsync()) {]=])
     jfg_video_replace([=[                    colorTarget = ext.sharedResources->interpolatedColorTargets[targetIndex].get();]=] [=[                    const bool jfgUnlimited = frameCounters.count == jfg::kUnlimitedPresentation;
                     const uint32_t storageIndex = jfgUnlimited ? (targetIndex % jfg::kPresentationRingSize) : (targetIndex * 2U + jfgTargetBank);
@@ -400,10 +485,31 @@ function(jfg_video_patch_present)
                         (unsigned(i) - unsigned(!usingMSAA)) % jfg::kPresentationRingSize :
                         (unsigned(i) - unsigned(!usingMSAA)) * 2U + jfgTargetBank));
             const auto jfgOutputSample = jfg::presentation_output_sample(&frameCounters, jfgSampleIndex);
+            uint64_t jfgAppliedRequest = 0;
+            bool jfgEditRefresh = false;
             jfg::current_capture_output() = jfgOutputSample;
             uint32_t swapChainIndex = 0;]=])
     jfg_video_replace([=[                if (swapChainValid) jfg::frame_diagnostic_state().presented();]=] [=[                if (swapChainValid) {
-                    jfg::frame_diagnostic_state().presented();
+                    if (jfgAppliedRequest) {
+                        jfgAppliedEdit = {jfgAppliedRequest, jfgOutputSample.tick};
+                        jfg::trace_interpolation("endpoint-edit-displayed", jfgOutputSample.tick, viOriginalRate,
+                            targetRate, jfgOutputSample.frame, jfgOutputSample.count, jfgOutputSample.alpha,
+                            present.presentId, jfgAppliedRequest);
+                    }
+                    jfg::frame_diagnostic_state().presented(targetRate, ext.swapChain->isVsyncEnabled());
+                    if (jfgSequenceInterval.count_frequency && !jfgRepeatCompleted && !jfgEditRefresh &&
+                        !present.paused && !present.debuggerFramebuffer.view &&
+                        !jfg::presentation_unlimited_requested() && targetRate > 0) {
+                        uint32_t readyPoses;
+                        {
+                            const std::scoped_lock lock(ext.sharedResources->interpolatedMutex);
+                            const auto available = int32_t(frameCounters.available) - int32_t(usingMSAA);
+                            readyPoses = uint32_t(std::max(0, std::min(framesToPresent - 1, available) - i));
+                        }
+                        jfg::device_field_queue().displayed(present.presentId, jfg::frame_clock_us(),
+                            targetRate, readyPoses, jfgSequenceInterval);
+                    }
+                    jfg::observe_display_statistics(ext.swapChain, jfg::frame_diagnostic_state().vi.load(std::memory_order_relaxed), jfgOutputSample);
                     jfg::trace_interpolation("display", jfgOutputSample.tick, jfgOutputSample.source,
                         targetRate, jfgOutputSample.frame, jfgOutputSample.count,
                         jfgOutputSample.alpha, present.presentId, jfgSampleIndex);

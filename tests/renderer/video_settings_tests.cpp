@@ -1,11 +1,13 @@
 #include "jfg/renderer/frame_diagnostics_state.hpp"
 #include "jfg/renderer/presentation_policy.hpp"
-#include "jfg/renderer/video_settings.hpp"
+#include "jfg/renderer/live_video.hpp"
 #include "jfg/renderer/weapon_shortcut_hud.hpp"
 #include "jfg/renderer/renderer_diagnostics.hpp"
 #include <iostream>
 #include "jfg/renderer/actor_lod_settings.hpp"
 #include "jfg/renderer/shadow_settings.hpp"
+#include "jfg/runtime/original_bug_fixes.hpp"
+#include <chrono>
 #include "jfg/renderer/native_blur_mode.hpp"
 #include "jfg/renderer/fog_settings.hpp"
 int main() {
@@ -14,6 +16,25 @@ int main() {
     if (!ok)
       ++failures;
   };
+  for (const unsigned sequence : {0U, 1U, 32767U, 32768U}) {
+    for (unsigned choice = 0; choice < 3; ++choice) {
+      for (const unsigned fps : {60U, 144U, 1000U}) {
+        jfg::VideoSettings setting;
+        setting.mode = jfg::FrameRateMode(choice);
+        setting.blur = jfg::BlurMode(2U - choice);
+        setting.graphics_api = jfg::GraphicsApi(choice);
+        setting.fps = fps;
+        setting.vsync = choice != 1U;
+        const auto request = jfg::live_video::pack(setting, sequence);
+        const auto decoded = jfg::live_video::unpack(request);
+        check((request >> 17) == (sequence & 32767U) && decoded &&
+              decoded->mode == setting.mode && decoded->fps == fps && decoded->vsync == setting.vsync &&
+              decoded->graphics_api == setting.graphics_api && decoded->blur == setting.blur);
+      }
+    }
+  }
+  for (const auto invalid : {0U, 59U, 1001U, 60U | (3U << 10), 60U | (3U << 13), 60U | (3U << 15)})
+    check(!jfg::live_video::unpack(invalid));
   jfg::RendererResultHistory resultHistory;
   check(resultHistory.observe(0, 0) == jfg::RendererLogDecision::record);
   for (unsigned i=0; i<10000; ++i) check(resultHistory.observe(0, 0) == jfg::RendererLogDecision::unchanged);
@@ -25,6 +46,23 @@ int main() {
   check(resultHistory.observe(0, 0) == jfg::RendererLogDecision::unchanged);
   check(resultHistory.observe(3, 0xfffffc14U) == jfg::RendererLogDecision::record);
   check(resultHistory.observe(6, 0) == jfg::RendererLogDecision::unchanged);
+  {
+    const auto sandbox = std::filesystem::temp_directory_path() /
+        ("jfg-original-fixes-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(sandbox);
+    const auto file = sandbox / jfg::original_bug_fixes_file;
+    check(jfg::load_original_bug_fixes(sandbox) == true);
+    std::ofstream(file, std::ios::binary) << "version=1\r\n";
+    check(jfg::load_original_bug_fixes(sandbox) == true);
+    for (bool enabled : {false,true}) {
+      std::ofstream(file, std::ios::binary) << jfg::serialize_original_bug_fixes(enabled);
+      check(jfg::load_original_bug_fixes(sandbox) == enabled);
+    }
+    std::ofstream(file, std::ios::binary) << "version=1\nfix_native_bugs=0\nfix_native_bugs=1\n";
+    check(!jfg::load_original_bug_fixes(sandbox).has_value());
+    std::filesystem::remove(file);
+    std::filesystem::remove(sandbox);
+  }
   check(jfg::load_shadow_quality({})==jfg::ShadowQuality::original);
   check(jfg::parse_shadow_quality("version=1\nshadow_quality=enhanced\n")==jfg::ShadowQuality::enhanced);
   check(jfg::parse_shadow_quality(jfg::serialize_shadow_quality(jfg::ShadowQuality::enhanced))==jfg::ShadowQuality::enhanced);
@@ -185,6 +223,91 @@ int main() {
   check(jfg::presentation_unlimited());
   check(jfg::presentation_target(60, 240) == jfg::kUnlimitedPresentation);
   jfg::configure_presentation_policy(true, false);
+  using Action = jfg::QueuedPresentation;
+  check(jfg::queued_presentation(false, false, 8U, false) == Action::skip_request);
+  check(jfg::queued_presentation(false, false, 8U, true) == Action::display);
+  check(jfg::queued_presentation(false, false, 6U, false, false) == Action::display);
+  check(jfg::queued_presentation(false, false, 6U, false, true) == Action::skip_request);
+  check(jfg::queued_presentation(false, false, 6U, true, true) == Action::display);
+  check(jfg::queued_presentation(true, false, 6U, false, false) == Action::skip_sequence);
+  {
+    jfg::DeviceFieldQueue queue;
+    // Millisecond clock with a 16 ms field. The long update followed by a
+    // short update retains their difference plus the active scanout.
+    queue.observe(10, 1000, {1, 16, 1000});
+    queue.observe(11, 2000, {6, 96, 1000});
+    queue.observe(12, 3000, {9, 144, 1000});
+    const jfg::PresentationInterval measured{3, 60, 48, 1000};
+    queue.displayed(12, 4000, 125, 5, measured);
+    check(queue.input_deadline() == 28000);
+    queue.displayed(11, 5000, 125, 7, measured);
+    check(queue.input_deadline() == 28000);
+    queue.displayed(12, 6000, 125, 1, measured);
+    check(queue.input_deadline() == 6000);
+    check(queue.expired_intermediates(11, 58000, 120, 4) == 0U);
+    check(queue.expired_intermediates(11, 59334, 120, 4) == 1U);
+    check(queue.expired_intermediates(10, 3001, 120, 4) == 4U);
+    queue.observe(13, 60000, {15, 240, 1000});
+    check(queue.input_deadline() == 0);
+    check(queue.expired_intermediates(12, 68334, 120, 4) == 1U);
+    queue.observe(0, 70000);
+    queue.observe(25, 80000, {18, 288, 1000});
+    check(queue.expired_intermediates(12, 100000, 120, 4) == 0U);
+  }
+  {
+    jfg::DeviceFieldQueue queue;
+    const jfg::PresentationInterval four_fields{4, 60, 64, 1000};
+    queue.observe(1, 1000, {1, 16, 1000});
+    queue.sampled(2000);
+    queue.sampled(9000);
+    queue.observe(2, 13000, {5, 80, 1000});
+    queue.displayed(2, 16000, 125, 5, four_fields);
+    check(queue.input_deadline() == 45000); // 40 ms ready minus 11 ms to produce the screen.
+    queue.sampled(18000);
+    queue.observe(3, 20000, {9, 144, 1000});
+    queue.displayed(3, 21000, 125, 5, four_fields);
+    check(queue.input_deadline() == 50000); // Recent longer work still owns the reserve.
+    queue.observe(0, 30000);
+    queue.observe(21, 31000, {1, 16, 1000});
+    queue.sampled(32000);
+    queue.observe(22, 33000, {5, 80, 1000});
+    queue.displayed(22, 34000, 125, 5, four_fields);
+    check(queue.input_deadline() == 66000); // A fresh run leaves at least one output slot.
+    queue.observe(24, 40000, {9, 144, 1000});
+    queue.displayed(24, 41000, 125, 5, four_fields);
+    check(queue.input_deadline() == 65000); // A discontinuity restores the original field reserve.
+  }
+  {
+    // A production spike older than one second no longer owns the reserve.
+    jfg::DeviceFieldQueue queue;
+    const jfg::PresentationInterval four_fields{4, 60, 64, 1000};
+    queue.observe(1, 1000, {1, 16, 1000});
+    queue.sampled(2000);
+    queue.observe(2, 13000, {5, 80, 1000}); // 11 ms of work ending at Count 80.
+    queue.sampled(18000);
+    queue.observe(3, 20000, {9, 1200, 1000}); // 2 ms of work; the spike is 1.12 s old.
+    queue.displayed(3, 21000, 125, 5, four_fields);
+    check(queue.input_deadline() == 53000); // 40 ms ready minus one 8 ms output slot.
+  }
+  jfg::DeviceFieldQueue fields;
+  fields.observe(41U, 1000U);
+  check(fields.expired_intermediates(41U, 100000U, 120U, 6U) == 0U);
+  fields.observe(42U, 90000U);
+  check(fields.expired_intermediates(41U, 98333U, 120U, 6U) == 0U);
+  check(fields.expired_intermediates(41U, 98334U, 120U, 6U) == 1U);
+  check(fields.expired_intermediates(41U, 110000U, 120U, 1U) == 1U);
+  fields.observe(43U, 111000U);
+  check(fields.expired_intermediates(41U, 111001U, 120U, 3U) == 3U);
+  fields.observe(0U, 112000U);
+  check(fields.expired_intermediates(42U, 120000U, 120U, 6U) == 0U);
+  fields.observe(46U, 150000U);
+  check(fields.expired_intermediates(43U, 250000U, 120U, 6U) == 0U);
+  for (const bool edits : {false, true}) {
+    check(jfg::queued_presentation(false, false, 1U, edits) == Action::skip_sequence);
+    check(jfg::queued_presentation(true, false, 8U, edits) == Action::skip_sequence);
+    check(jfg::queued_presentation(false, true, 8U, edits) == Action::skip_sequence);
+    check(jfg::queued_presentation(false, false, jfg::kUnlimitedPresentation, edits) == Action::skip_sequence);
+  }
   // Boss capture: one 3D submission and one blur submission per two VI.
   // Starting at tick zero is valid, and duplicate passes must not reset age.
   jfg::FrameDiagnosticState diagnostics;

@@ -4,11 +4,27 @@
 #include <dbghelp.h>
 #include <tlhelp32.h>
 #include <cstdlib>
+#include "jfg/runtime/support_remote_stack.hpp"
 
 // A separate, deadline-bound process owns DbgHelp. No symbol downloads or memory
 // dump are requested. The PSS clone allows unwinding without leaving game threads
 // suspended if the launcher has to terminate this helper.
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 5 && std::wcscmp(argv[1], L"--crash") == 0) {
+        wchar_t *end=nullptr;
+        const DWORD pid=std::wcstoul(argv[2],&end,10);if(!pid || end==argv[2] || *end)return 64;
+        const DWORD tid=std::wcstoul(argv[3],&end,10);if(!tid || end==argv[3] || *end)return 64;
+        const auto born=_wcstoui64(argv[4],&end,10);if(!born || end==argv[4] || *end)return 64;
+        HANDLE process=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ,FALSE,pid);
+        if(!process)return 2;
+        FILETIME created{},exited{},kernel{},user{};
+        const bool identity=GetProcessTimes(process,&created,&exited,&kernel,&user) &&
+            ((static_cast<unsigned long long>(created.dwHighDateTime)<<32U)|created.dwLowDateTime)==born;
+        const bool captured=identity && jfg::support_remote_thread(process,pid,tid,GetStdHandle(STD_OUTPUT_HANDLE));
+        CloseHandle(process);
+        jfg::support_line(GetStdHandle(STD_OUTPUT_HANDLE),captured?"capture=complete\n":"capture=failed\n");
+        return captured?0:identity?6:3;
+    }
     if (argc != 3) return 64;
     wchar_t *end = nullptr;
     const auto pid = std::wcstoul(argv[1], &end, 10);

@@ -8,6 +8,8 @@
 - Affected: private candidate `1d631c0`, 120 FPS/VSync, Reduced blur, same
   renderer as v1.4.0. Gameplay reportedly becomes smooth again.
 
+The November 27 local candidate places the camera angle rounding correction under **Fix native N64 bugs**. On uses all four low angle bits for the camera matrices at Original and high frame rates. Off restores the lookup steps even with Enhanced Shadows. Ship engine interpolation between game updates has its own behavior. See the [stationary blue rings in Juno’s SS Anubis departure](ship-boosters-stay-in-place.md) for the separate native engine-draw bug.
+
 ## Symptoms and reproduction
 
 After character selection, Juno's ship leaving the main ship and landing on

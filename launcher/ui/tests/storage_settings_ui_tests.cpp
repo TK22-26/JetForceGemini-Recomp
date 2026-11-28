@@ -6,6 +6,11 @@ static LRESULT CALLBACK ownerProc(HWND w,UINT m,WPARAM p,LPARAM l){
  if(m==jfg::frontend::kStorageState)return stateBits;
  if(m==WM_COPYDATA){
   const auto* packet=reinterpret_cast<const COPYDATASTRUCT*>(l);
+  if(packet && packet->dwData == jfg::frontend::kOriginalBugFixesApply && packet->cbData == sizeof(std::uint32_t)) {
+   if (*static_cast<const std::uint32_t*>(packet->lpData)) stateBits &= ~jfg::frontend::kOriginalBugFixesOff;
+   else stateBits |= jfg::frontend::kOriginalBugFixesOff;
+   return 1;
+  }
   if(packet&&packet->dwData==jfg::frontend::kStorageApply&&packet->cbData==sizeof(jfg::frontend::StorageRequest)){
    selected=static_cast<const jfg::frontend::StorageRequest*>(packet->lpData)->directory;++applies;return 1;
   }
@@ -24,7 +29,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
   RegisterClassW(&cls);
   owner=CreateWindowExW(0,cls.lpszClassName,L"Owner",WS_OVERLAPPEDWINDOW,100,100,900,700,nullptr,nullptr,instance,nullptr);
   auto open=[&](unsigned bits){
-   stateBits=bits;window=CreateWindowExW(0,cls.lpszClassName,L"Settings",WS_OVERLAPPEDWINDOW,150,150,760,360,owner,nullptr,instance,nullptr);
+   stateBits=bits;window=CreateWindowExW(0,cls.lpszClassName,L"Settings",WS_OVERLAPPEDWINDOW,150,150,760,450,owner,nullptr,instance,nullptr);
    SetPropW(window,L"JfgLiveOwner",owner);
    demand(FrontendUiInit(window,root,[](const std::string&){},"settings"),"settings RmlUi document loads");ready=true;
    ShowWindow(window,SW_SHOWNOACTIVATE);FrontendUiResize();frame();
@@ -32,6 +37,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
   auto close=[&](){FrontendUiShutdown();ready=false;DestroyWindow(window);window=nullptr;};
   SetEnvironmentVariableW(L"JFG_DATA_ROOT",root.c_str());
   open(0);
+  demand(surface->storage->el("settings-bug-fixes")->GetAttribute<Rml::String>("aria-pressed","")=="true","native fixes default on");
+  surface->storage->el("settings-bug-fixes")->Click();
+  demand(stateBits==jfg::frontend::kOriginalBugFixesOff,"native bug toggle reaches owner");
+  surface->storage->el("settings-bug-fixes")->Click();
+  demand(stateBits==0,"native fixes restored");
   auto& ui=*surface->storage;
   demand(ui.el("settings-change")&&ui.el("settings-done"),"directory picker with standard Done");
   Rml::ElementList toggles;ui.doc->QuerySelectorAll(toggles,".switch");demand(toggles.empty(),"no portable toggle");

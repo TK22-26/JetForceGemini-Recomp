@@ -41,6 +41,12 @@ int main() {
   check(!sp.prepare_task());
   check(sp.complete_task() && sp.read() == 0x243 && sp.interrupt());
   check(!sp.complete_task());
+  check(sp.initialize(0xc0, false) && sp.complete_break(6, 0));
+  check(sp.read() == 0x3c3 && sp.interrupt());
+  sp.acknowledge_interrupt();
+  check(sp.initialize(0x4c0, false));
+  check(!sp.complete_break(1, 1) && !sp.complete_break(256, 0));
+  check(sp.complete_break(2, 8) && sp.read() == 0x1c3);
   sp.acknowledge_interrupt();
   check(!sp.interrupt());
   check(sp.initialize(0, false) && sp.complete_task() && !sp.interrupt());

@@ -140,12 +140,11 @@
       const bool selected=modernMode()==active;
       html+=mcControl(active?"mc-style-modern":"mc-style-mapping",
         "<img class=\"mc-radio\" src=\"controls-art/ui-details.tga\" rect=\""+std::string(selected?"64 128 64 64":"0 128 64 64")+"\"/><span class=\"mc-style-copy\"><span class=\"mc-style-name\">"+
-        std::string(active?"Modern Controls <span class=\"mc-badge\">EXPERIMENTAL</span>":"Controller Mapping")+
+        std::string(active?"Modern Controls":"Controller Mapping")+
         "</span><span class=\"mc-style-desc\">"+(active?(pcKeyboard()?"Modern PC controls: WASD to move, mouse to look and aim.":"Movement, aiming and action bindings made for modern controllers."):(pcKeyboard()?"Map keys and mouse buttons to the original game controls.":"Map your inputs to the original game controls."))+"</span></span>",
         "mc-style-choice",selected,active && modernInvalid[player]);
     }
-    const std::string note="Modern Controls is experimental.";
-    html+="</div><span class=\"mc-style-note\">"+note+"</span></div>";
+    html+="</div></div>";
     if(modernInvalid[player])html+="<div class=\"mc-warning\">Modern profile could not be read. "+modernButton("mc-repair","Restore modern defaults")+"</div>";
     return html;
   }

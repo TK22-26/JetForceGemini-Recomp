@@ -55,5 +55,9 @@ struct EnhancedShadowFrame {
   std::vector<EnhancedShadowVertex> vertices;
   std::vector<EnhancedShadowActor> actors;
   std::vector<EnhancedShadowDraw> draws;
+  // Identified original shadow receivers that Enhanced cannot draw (first
+  // index, index count). They are omitted: Enhanced never draws the original
+  // shadow pipeline.
+  std::vector<std::array<std::uint32_t,2>> suppressed;
 };
 }

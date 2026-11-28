@@ -86,4 +86,7 @@ def write_identity(executable: Path, root: Path) -> None:
     helper = executable.with_name('jfg-support-capture.exe')
     if helper.is_file():
         lines.append('build_capture_sha256=' + sha256(helper))
+    module = executable.with_name('jfg-wer-capture.dll')
+    if module.is_file():
+        lines.append('build_wer_sha256=' + sha256(module))
     executable.with_suffix(executable.suffix + '.support').write_text('\n'.join(lines) + '\n', encoding='ascii')

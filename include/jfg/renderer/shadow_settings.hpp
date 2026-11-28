@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -12,6 +13,35 @@ inline std::atomic<ShadowQuality>& shadow_quality_preference() {
 }
 inline void configure_shadow_quality(ShadowQuality value) noexcept {
   shadow_quality_preference().store(value,std::memory_order_relaxed);
+}
+// Frames on which Enhanced omitted an identified shadow receiver it could not
+// resolve. Enhanced never draws the original shadow pipeline, so such a
+// receiver has no shadow for that frame. Written by the RT64 render thread;
+// reported by the shell.
+inline std::atomic<unsigned long long>& enhanced_shadow_suppressed_frames() {
+  static std::atomic<unsigned long long> value{0};return value;
+}
+// Qualification stops on unresolved Enhanced geometry. Traced runs default to
+// that hard stop; JFG_DIAGNOSTIC_ENHANCED_SHADOWS_STRICT=1 or 0 forces it on
+// or off (0 lets a traced Play session measure suppressed receivers).
+inline int enhanced_shadows_strict_override() {
+  static const int value = [] {
+#if defined(_MSC_VER)
+    char* text = nullptr; std::size_t size = 0;
+    (void)_dupenv_s(&text, &size, "JFG_DIAGNOSTIC_ENHANCED_SHADOWS_STRICT");
+    const int result = text && text[0] && !text[1] ? (text[0] == '1' ? 1 : text[0] == '0' ? 0 : -1) : -1;
+    std::free(text);
+    return result;
+#else
+    const char* text = std::getenv("JFG_DIAGNOSTIC_ENHANCED_SHADOWS_STRICT");
+    return text && text[0] && !text[1] ? (text[0] == '1' ? 1 : text[0] == '0' ? 0 : -1) : -1;
+#endif
+  }();
+  return value;
+}
+inline bool enhanced_shadows_strict(bool traced) {
+  const int value = enhanced_shadows_strict_override();
+  return value < 0 ? traced : value == 1;
 }
 inline std::string serialize_shadow_quality(ShadowQuality value) {
   return std::string("version=1\nshadow_quality=")+(value==ShadowQuality::enhanced?"enhanced\n":"original\n");

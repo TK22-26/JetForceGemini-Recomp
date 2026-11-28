@@ -121,7 +121,11 @@ def analyze_frames(lines, *, first_vi=0, last_vi=None, target_fps=None):
         rows.append(line)
     reader=csv.DictReader(rows)
     expected=["elapsed_us","render_frame","interval_us","scene_frames","scene_age_us","vi","queue_dropped"]
-    if reader.fieldnames!=expected:raise ValueError("unsupported frame CSV header")
+    phase_columns = ["output_vi", "output_phase", "output_count"]
+    if reader.fieldnames == expected + phase_columns:
+        expected += phase_columns
+    elif reader.fieldnames != expected:
+        raise ValueError("unsupported frame CSV header")
     intervals=[];ages=[];drops=0;previous=None;begin=None;end=None;missing=0
     for row in reader:
         if None in row or any(row[k] is None for k in expected):raise ValueError("incomplete frame CSV row")

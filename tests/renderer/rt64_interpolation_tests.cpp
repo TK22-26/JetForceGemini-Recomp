@@ -28,6 +28,28 @@ int main() {
     reused.siz = G_IM_SIZ_16b;
     reused.lastWriteType = RT64::Framebuffer::Type::Color;
     require(jfg::early_present_history_match(reused, oldColor, current));
+    // Multiple real register updates can describe one displayed buffer.
+    // A second buffer remains qualified only while a compatible real VI is recent.
+    auto first = current;
+    first.vRegion.vStart = 32U;
+    first.vRegion.vEnd = 508U;
+    first.yTransform.yScale = 1024U;
+    auto second = first;
+    second.origin = oldColor.vi.origin;
+    require(first.fbSize().y == 240U);
+    jfg::observe_native_scanout(second, 100);
+    for (unsigned tick = 101; tick <= 105; ++tick)
+      jfg::observe_native_scanout(first, tick);
+    require(jfg::confirmed_scanout(reused, first, 105).has_value());
+    require(!jfg::confirmed_scanout(reused, first, 113));
+    reused.lastWriteType = RT64::Framebuffer::Type::Depth;
+    require(!jfg::confirmed_scanout(reused, first, 105));
+    reused.lastWriteType = RT64::Framebuffer::Type::Color;
+    auto blank = first;
+    blank.status.word = 0;
+    jfg::observe_native_scanout(blank, 106);
+    require(!jfg::confirmed_scanout(reused, first, 107));
+    jfg::release_cpu_overlays();
     reused.lastWriteType = RT64::Framebuffer::Type::Depth;
     require(!jfg::early_present_history_match(reused, oldColor, current));
     // A later genuine color write makes the address eligible again.

@@ -9,7 +9,7 @@ enum class OriginalModule : std::uint32_t {
   single_player_hud=14, vela_control=15, juno_control=16, lupus_control=17,
   pause_root=18, pause_manager=19, floyd_missions=22, day_night=23,
   vela_magic=29, racing=31, mr_hints=32, settings=37, mantis_lighting=39,
-  save_keyboard=42, credits=59, title=63, region_id=117, reflections=137
+  save_keyboard=42, credits=59, title=63, mizar=68, animated_ship=73, model_intersection=105, region_id=117, reflections=137
 };
 
 [[nodiscard]] constexpr std::optional<std::uint32_t> original_module_section(

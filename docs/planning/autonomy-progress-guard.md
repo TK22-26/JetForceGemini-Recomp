@@ -137,6 +137,36 @@ Continuations never reopen shelved investigations. The one bootstrap admission
 the owner approved on 2026-09-27, made with the original budget and charges,
 is not a standing authorization.
 
+## Owner-authorized single-run renewal
+
+When an investigation is shelved, a maintainer on the trusted host can admit
+one fresh queued job for an explicitly approved time window. Use this when
+the owner authorizes a specific run after the original allowance ends. Record
+a distinct approval ID, the purpose, and the absolute end of the approved
+window in Unix seconds. The maximum window is 24 hours. For example, after
+enqueueing the job with its ordinary prerequisites:
+
+```text
+python -m scripts.autonomy.progress_guard --state tools/private/autonomy --renew-once PROBLEM --job JOB --authorization-id APPROVAL --expires-at UNIX_SECONDS --reason "Owner-approved purpose"
+```
+
+The host must have the owner's authorization. An approval ID is an audit
+reference. Possession of the ID grants no host access. Keep this command and
+write access to the production ledger outside the worker. Run the named job
+through the usual supervised lease and process containment.
+
+Schema 4 records the authorization, its original investigation, the last
+graded attempt, job, reason, issue time and deadline. Taking the lease
+atomically records the consuming attempt token. The original root stays
+shelved and its definition and history are preserved. The run charges its
+normal attempt, elapsed time and independent grading. An expired or consumed
+approval grants no retry. Repeating the identical command retrieves the
+receipt; a new run requires a new explicit authorization. The guard refuses
+overlapping unused approvals, mixed accounting ancestry, live or ungraded
+attempts, and changes to an existing approval. An approval can anchor a job
+without execution prerequisites to the last graded attempt even when the
+previous experiment failed. Declared execution prerequisites must still pass.
+
 ## Windows worker containment
 
 Use an unpackaged Python installation for the supervisor and worker.

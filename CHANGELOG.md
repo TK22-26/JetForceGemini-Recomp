@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.1
+
+Locally qualified hotfix candidate; see the [qualification record](docs/releases/qualification-1.5.1.md).
+
+- Capture fatal Windows game-thread exceptions outside the failing process, including
+  fast-fail reason and bounded stack evidence. Package the capture helper, populate
+  system metadata and identify unavailable captures explicitly in support exports.
+- Add qualified interpolation ownership for Mizar eye beams, glows and fireballs
+  across USA, PAL and Japanese builds, preserving simulation and texture cadence.
+- Remove the Experimental badge and note from Modern Controls.
+
+The original #64 eye-laser crash remains under investigation; these changes repair
+reporting and presentation and do not establish its cause.
+
 ## 1.5.0
 
 Source prepared for the 1.5.0 merge. Publication and downloadable package

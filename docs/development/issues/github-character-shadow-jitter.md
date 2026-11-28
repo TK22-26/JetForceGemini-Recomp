@@ -1,6 +1,6 @@
 # GH-046: Character shadows jitter at high frame rates
 
-- Status: solved in develop; owner-approved Enhanced Shadows option, reaffirmed 2026-11-08; unreleased.
+- Status: owner-approved Enhanced Shadows remedy released in v1.5.0; approved reply posted and GitHub issue closed on 2026-11-09, with reopening offered if Enhanced shadows still jitter.
 - Severity: moderate visual smoothness issue.
 - Report: [GitHub #46](https://github.com/TK22-26/JetForceGemini-Recomp/issues/46).
 - Intake: 2026-10-24.
@@ -16,9 +16,13 @@ displayed actor pose and receiver geometry; **Original** remains selectable.
 
 This preserves the October 27 v26 visual acceptance and recorded validation.
 No further owner sign-off is required for this issue in the current review.
-The work is in develop; publication in a tagged release and any GitHub issue
-disposition are separate. The earlier investigation and PR #56 review below
-remain historical evidence, not outstanding work needed to solve #46.
+The remedy ships in [v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0).
+On November 9 the owner approved the [public reply and closure](https://github.com/TK22-26/JetForceGemini-Recomp/issues/46#issuecomment-6734673350).
+Both actions were verified; the reporter is invited to comment if Enhanced
+shadows still jitter so the issue can be reopened. This does not expand the
+recorded route, region or performance coverage. The earlier investigation and
+PR #56 review below remain historical evidence, not outstanding work needed to
+solve #46.
 
 ## Symptoms and reproduction
 
@@ -975,3 +979,125 @@ option with ownership, opacity/fallback, high-refresh, lifecycle and performance
 coverage. The PR author reports Windows/RTX 2070 Super testing at 60 Hz, not
 high-refresh/Unlimited or regional qualification. This review changes neither
 v26 owner acceptance nor the existing release status; no PR disposition was sent.
+
+## Post-release PR #56 review, 2026-11-09
+
+Re-read all six changed files at unchanged head
+`0302fc52061135baf2491beb4483ccc33aac5dfd` against current published `main`
+`3bbef565de1302f6489c9dfd0fc15525621fbd6a`. GitHub now reports merge conflicts,
+with no submitted reviews or reported checks. This supersedes the November 4
+mergeability observation. Enhanced and Original shadows have since shipped in
+v1.5.0; the contributor's mask-softening technique remains a distinct approach,
+not the implementation that received the owner's Enhanced acceptance.
+
+The earlier concerns remain visible in the exact proposal. These are findings
+about unmerged source, not newly reproduced regressions in the release:
+
+- **High impact if a non-shadow target qualifies:** in the PR's
+  `src/renderer/rt64_shell.cpp`, `gpu_shadow_framebuffer()` checks only width
+  below 128. The same classification suppresses writeback and preserves bytes
+  on import without proving shadow format or actor/allocation ownership.
+  On first observation `restore_gpu_shadow_bytes()` preserves every saved byte,
+  including changed guest bytes. Reused allocations and other small offscreen
+  targets need explicit qualification; no affected gameplay route was run.
+- **Medium, opacity/fallback correctness:** `JFG_SHADOW_BLUR=0` or a failed
+  custom pipeline leaves GPU ownership enabled while selecting the standard
+  reinterpret shader. The custom shader alone supplies the 8/14 alpha conversion,
+  so this path does not restore the original CPU-filtered shadow semantics.
+  Separately, accepted setting `JFG_SHADOW_OPACITY=0` packs zero, but
+  `FbShadowSoftenCS.hlsl` applies opacity only when `opacityQ != 0`; zero leaves
+  the raw reconstructed alpha instead of making a nonempty shadow transparent.
+  These branches were inspected, not exercised on a GPU in this review.
+- **Current integration blocker:** renderer CMake wiring now lives under
+  `cmake/renderer/`. `rt64_workload_capacity.cmake` first builds a private RT64
+  source view, and `rt64_camera_fade_layer.cmake` modifies its shader library.
+  The PR expects the pristine shader-library hash and replaces that translation
+  unit. Relocating the include alone cannot compose these changes; integration
+  must retain the camera-fade modifications and current shadow settings.
+- **Unqualified cost and compatibility:** GPU copies are enabled for every task,
+  bypassing CPU-only shortcuts. The shader has 16 cells with nine texture loads
+  each per output texel. This establishes workload, not a measured slowdown.
+  Reported validation remains Windows/D3D12 on RTX 2070 Super at 60 Hz;
+  Vulkan/Proton, high-refresh/Unlimited, regional coverage and performance are
+  not established by that report. No automated regression accompanies the PR.
+
+Recommendation: close the old proposal without merging, explaining that the
+released Enhanced mode addresses the product need through a different design.
+Credit the contributor's shadow/opacity comparisons without claiming their PR
+was incorporated. If a softer native-mask appearance is desired in addition to
+Original and Enhanced, request a separate opt-in proposal on current main with
+proven mask ownership, correct zero/fallback opacity, composed build changes,
+and focused correctness and performance validation. The existing PR should not
+silently change Original shadows or replace the accepted Enhanced path.
+
+No remedy was applied to the proposal. This source/document review launched no
+build, test or game session; the enabled production guard and shelved high-refresh
+investigation were preserved. No remote review, message, merge or closure occurred.
+
+
+## Optional PR #56 enhancement direction, 2026-11-09
+
+The owner wants to consider this technique as a third shadow option and asks
+whether blur should be a multiplier. **Recommendation: retain the enhancement
+idea and request integration on current main.** This supersedes the earlier
+recommendation to close solely because Enhanced already exists. The proposal's
+source defects above still need correction; no new GPU run or implementation
+acceptance is claimed.
+
+Suggested Video Settings modes: **Original / Softened Original / Enhanced**.
+Softened Original would preserve the game's mask silhouette while adding GPU
+filtering. Enhanced continues to use its accepted pose-driven caster/receiver
+geometry. Existing profiles and the default mode retain their current behavior.
+This is a proposed feature, not a third option already delivered in v1.5.0.
+
+Use a dimensionless **Shadow softness** multiplier with `1x` as the calibrated
+baseline and meaningful `0.5x`/`2x` examples. `0x` disables added blur while keeping
+the shadow and authored opacity; it need not reproduce the CPU Original mode's
+filtering exactly. Keep opacity a separate concept. For Softened Original, express
+the baseline in normalized mask space and convert to the current texture size.
+For Enhanced, multiply its existing contact-dependent radius so the caster's
+height/separation still controls the penumbra. Merely renaming a constant radius
+as a multiplier would not make it adaptive. Do not multiply output pixel counts
+without compensating for resolution, or change game speed/history with this setting.
+
+Integration requirements before acceptance:
+
+- Prove shadow target format and actor/allocation ownership before suppressing
+  writeback or preserving GPU bytes. Validate first import, guest writes and
+  memory reuse, including unrelated small targets.
+- Preserve opacity at zero blur and zero opacity. Pipeline failure needs an
+  explicit, correct fallback that restores appropriate ownership and processing.
+  A failed custom shader must not silently retain an uncorrected raw mask.
+- Compose with the current private RT64 source view, camera-fade shader changes,
+  settings persistence and renderer resource lifetime. A third mode needs current
+  UI/configuration integration, not only environment variables.
+- Calibrate the kernel support with the multiplier. The submitted default radius
+  is 1.5 native texels with a maximum of 2; simply multiplying by 2 would request
+  3 and silently saturate unless the implementation changes. Preserve normalized
+  weights/opacity as support grows. The current 144 source reads per output pixel
+  are a source-derived cost estimate, not a measured slowdown.
+- Verify D3D12 and Vulkan/Proton, mode switching, Original/high-refresh/Unlimited,
+  resolution stability and representative actor scenes. Measure GPU time before
+  selecting the maximum multiplier and default; visual preference is not parity.
+
+No product code or user shadow preference was changed by this design review.
+The source review ran alongside the owner's bounded PR #59 continuation; its
+authorization does not qualify or release the proposed shadow mode.
+
+## Owner-approved PR #56 comment, 2026-11-10 UTC
+
+The owner explicitly approved posting the revised contributor follow-up.
+The [posted comment](https://github.com/TK22-26/JetForceGemini-Recomp/pull/56#issuecomment-6755293161)
+requests an optional Original / Softened Original / Enhanced setting and a
+numeric Shadow blur multiplier with direct decimal entry rather than presets.
+Default `1.0` represents the calibrated blur; `0` disables added blur while
+preserving the shadow and intended opacity. It requests current renderer/settings
+integration, the recorded ownership/import/opacity/failure-path corrections,
+preservation of camera fading, and visual/performance qualification with gaps
+reported. The owner requested the wording, "Before acceptance, there are several
+correctness issues we need to address:"
+
+The remote body was read back and matched against the approved UTF-8 text,
+normalizing line endings and the terminal newline only. PR #56 remains open;
+no merge, formal review approval, implementation, new test or release occurred.
+The requested third mode and numeric multiplier remain proposed enhancements.
