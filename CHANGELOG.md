@@ -4,7 +4,7 @@
 
 The [qualification record](docs/releases/qualification-1.5.1.md) tracks the patch candidate.
 
-- Add the default-on **Fix native N64 bugs** setting for the original music, camera, vine, ship-exhaust and graphics scheduler behaviors. The first-save Brig replay verifies the scheduler repair.
+- Add the default-on **Fix native N64 bugs** setting for the original music, camera, vine, ship exhaust, widescreen pause border and graphics scheduler behaviors. The first-save Brig replay verifies the scheduler repair.
 - Fix the white flash when confirming Juno and the flickering gold panel on Vela's Brig exit. Raw triangle vertices now retain the correct colour history under interpolation.
 - Stop the Modern camera's extra collision probes from charging console time in the S.S. Anubis platform room. Speed up supported cutscene skips while preserving their destination state.
 - Fix the Enhanced Shadows failure during Mizar's eye attack, qualify the eye-beam and fireball interpolation paths, and capture fatal Windows game-thread failures in support reports. [Mizar investigation](docs/development/issues/github-mizar-eye-laser-crash.md)

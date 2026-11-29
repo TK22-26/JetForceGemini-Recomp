@@ -62,6 +62,10 @@ in the original game. The example is Juno leaving SS Anubis after rescuing
 Vela. Region and hardware setup were unspecified. The two stationary blue rings come from an older, hidden ship whose engine callback still submits its cones. **Fix native N64 bugs** suppresses that actor's cones and preserves the moving ship's exhaust. Off restores the two rings. Both settings were verified at Original and 120 FPS in the USA candidate.
 [Issue and related engine-cone history](../development/issues/ship-boosters-stay-in-place.md).
 
+### N64-005 — Widescreen Start menu border
+
+Press Start during gameplay with widescreen enabled. On Map the green grid extends beyond the metal rail. The owner identified this as an original-game bug and observed the gap on other pause pages. A PAL replay reproduced it at Goldwood. The candidate extends the horizontal coverage of the pause artwork when the setting is On. [Investigation and validation](../development/issues/widescreen-pause-border.md)
+
 ### N64-002: Texture wash over the Goldwood starting bridge (NTSC)
 
 - **Symptom:** the owner describes a weird texture that "washes over" the

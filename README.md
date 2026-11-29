@@ -45,7 +45,7 @@ never uploaded. Original game content remains the property of its respective own
 
 ### Changes in v1.5.1
 
-The new gameplay setting covers USA departure music, camera rounding, the visible Tawfret cutscene camera, pickups showing through vines, the two stationary ship exhaust rings after rescuing Vela, and a graphics scheduler race that can freeze the Brig. The [original-game catalog](docs/original-game/bugs.md) records the evidence and regional scope.
+The new gameplay setting covers USA departure music, camera rounding, the visible Tawfret cutscene camera, pickups showing through vines, the two stationary ship exhaust rings after rescuing Vela, exposed background around the widescreen Start menu, and a graphics scheduler race that can freeze the Brig. The [original-game catalog](docs/original-game/bugs.md) records the evidence and regional scope.
 
 This update also corrects the white flash when selecting Juno and the flicker on Vela's Brig exit door. It reduces the slowdown near the S.S. Anubis moving platforms when using the Modern camera. [Patch qualification](docs/releases/qualification-1.5.1.md) and [known issues](docs/known-issues.md) cover test results and remaining limits.
 

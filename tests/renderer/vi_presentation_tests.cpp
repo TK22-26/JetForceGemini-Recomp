@@ -1,4 +1,5 @@
 #include "jfg/renderer/vi_presentation.hpp"
+#include "jfg/renderer/widescreen_pause_frame.hpp"
 #include <cstdint>
 #include <cstdlib>
 
@@ -55,5 +56,23 @@ int main() {
     const auto pal_shift=jfg::vi_presentation_size(0x00800300U,0x00470271U,626U);
     check(pal_shift.width==pal_game.width&&pal_shift.height==pal_game.height);
     check(!jfg::vi_presentation_size(0x00800300U,0x00370261U,0U).valid());
+    std::array<std::uint8_t, 64> bytes{};
+    jfg::GuestMemory matrix(bytes);
+    constexpr std::uint32_t address = 0x80000000U;
+    for (unsigned i = 0; i < 16; ++i)
+        matrix.put32(address + i * 4U, std::bit_cast<std::uint32_t>(32.0f));
+    const auto original = bytes;
+    for (bool widescreen : {false, true}) {
+        for (bool enabled : {false, true}) {
+            {
+                jfg::WidescreenPauseFrame frame(matrix, address, widescreen ? 0x40000000U : 0U, enabled);
+                for (unsigned i = 0; i < 16; ++i)
+                    check(matrix.f32(address + i * 4U) == (enabled && widescreen && i % 4U == 0U ? 33.0f : 32.0f));
+            }
+            check(bytes == original);
+        }
+    }
+    check(!jfg::WidescreenPauseFrame::draws_frame(26) && jfg::WidescreenPauseFrame::draws_frame(27));
+    check(jfg::WidescreenPauseFrame::draws_frame(36) && !jfg::WidescreenPauseFrame::draws_frame(37));
     return 0;
 }

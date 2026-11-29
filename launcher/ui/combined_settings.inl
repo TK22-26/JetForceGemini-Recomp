@@ -134,7 +134,7 @@
     row("detail", "Actor detail", overlayVideo.actor_lod == jfg::ActorLod::high ? "High" : "Original", "High keeps characters at full detail in the distance.");
     row("shadows", "Shadows", overlayVideo.shadows == jfg::ShadowQuality::enhanced ? "Enhanced" : "Original", "Enhanced uses detailed, animated character shadows.");
     row("weapons", "Controller weapon shortcuts", on(v.weapon_shortcuts), "Show assigned weapons around a D-pad below the ammo panel when using a controller.");
-    row("bug-fixes", "Fix native N64 bugs", on(originalBugFixes), "Correct original game bugs in music, cameras and visual effects.");
+    row("bug-fixes", "Fix native N64 bugs", on(originalBugFixes), "Correct original game bugs in music, cameras, pause screens and visual effects.");
     return settingsColumns(rows);
   }
   std::string overlayAudioHtml() {

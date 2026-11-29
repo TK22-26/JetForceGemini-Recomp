@@ -59,5 +59,10 @@ public:
     bytes_[((a + 1U) & 0x1FFFFFFFU) ^ (swapped_ ? 3U : 0U)] =
         static_cast<std::uint8_t>(v);
   }
+  void put32(std::uint32_t a, std::uint32_t v) {
+    require(a, 4);
+    put16(a, static_cast<std::uint16_t>(v >> 16U));
+    put16(a + 2U, static_cast<std::uint16_t>(v));
+  }
 };
 } // namespace jfg

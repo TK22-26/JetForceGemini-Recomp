@@ -5,6 +5,7 @@
 #include "jfg/renderer/enhanced_lighting.hpp"
 #include "jfg/renderer/hidden_ship_thrusters.hpp"
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+#include "jfg/renderer/widescreen_pause_frame.hpp"
 #include "../rcp/cached_instructions.hpp"
 #include "../rcp/cached_integer_loop.hpp"
 #if defined(JFG_SCHEDULER_COMPLETION_FIX)
@@ -3421,6 +3422,14 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
         jfg::ActorLodPresentationScope actor_lod_presentation(kRendererGameLayout,
             {rdram,kRdramSize},target,static_cast<std::uint32_t>(context->r4),
             target==game_code("game.objPrintModelObject") && jfg::actor_lod_preference().load(std::memory_order_relaxed)==jfg::ActorLod::high);
+        std::optional<jfg::WidescreenPauseFrame> pause_frame;
+        if (state.original_bug_fixes && target == game_code("game.frontDrawObject") &&
+            jfg::WidescreenPauseFrame::draws_frame(static_cast<std::uint32_t>(context->r4))) {
+          const auto globals = game_view(door_render_ram);
+          pause_frame.emplace(door_render_ram, game_data("diagnostic.cameraMatrixSource"),
+              globals.u32(game_data_ref("globals.frontendDisplayFlags")),
+              globals.u8(game_data_ref("globals.pauseActive")) != 0U);
+        }
         jfg::HiddenShipThrusters hidden_thrusters;
         if (state.original_bug_fixes && target_section == game_module(OriginalModule::animated_ship) &&
             target_metadata.is_overlay && target >= target_metadata.linked_vram) {
