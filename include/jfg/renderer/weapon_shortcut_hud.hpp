@@ -40,8 +40,8 @@ struct WeaponHudRect {
 // Anchor the inward-facing opaque edge to its arm. ROM textures have alignment
 // padding, so aligning the full texture would leave some weapons off-center.
 inline float weapon_icon_scale(const WeaponIconBounds& ink) {
-    return std::min({0.5f, 18.0f / (ink.right - ink.left),
-                     weapon_icon_max_height / (ink.bottom - ink.top)});
+    return std::min({0.5f, 18.0f / static_cast<float>(ink.right - ink.left),
+                     weapon_icon_max_height / static_cast<float>(ink.bottom - ink.top)});
 }
 
 inline float weapon_pad_center_x(const WeaponShortcutHud& hud) {
@@ -50,7 +50,7 @@ inline float weapon_pad_center_x(const WeaponShortcutHud& hud) {
     if (hud.art && left < hud.art->size()) {
         const auto& ink = (*hud.art)[left].ink;
         if (ink.right > ink.left && ink.bottom > ink.top)
-            left_slot_width = (ink.right - ink.left) * weapon_icon_scale(ink);
+            left_slot_width = static_cast<float>(ink.right - ink.left) * weapon_icon_scale(ink);
     }
     return weapon_panel_left + (left_slot_width + weapon_slot_gap + weapon_pad_ink_radius) * hud.horizontal_scale;
 }
@@ -69,7 +69,7 @@ inline WeaponHudRect weapon_slot_rect(const WeaponHudIcon& icon, unsigned slot) 
         case 2: y = inner_edge; break;                   // Down
         case 3: x = -inner_edge - width * scale; break;  // Left
     }
-    return {x - ink.left * scale, y - ink.top * scale, icon.width * scale, icon.height * scale};
+    return {x - static_cast<float>(ink.left) * scale, y - static_cast<float>(ink.top) * scale, static_cast<float>(icon.width) * scale, static_cast<float>(icon.height) * scale};
 }
 
 inline const std::array<std::uint16_t,40*40>& controller_dpad_texture() {
@@ -80,7 +80,7 @@ inline const std::array<std::uint16_t,40*40>& controller_dpad_texture() {
                    std::min(std::abs(x),std::abs(y))<=7.0f;
         };
         for(int row=0;row<40;++row) for(int col=0;col<40;++col) {
-            const float x=col-19.5f,y=row-19.5f;
+            const float x=static_cast<float>(col)-19.5f,y=static_cast<float>(row)-19.5f;
             if(!cross(x,y))continue;
             int shade=81-static_cast<int>((x+y)*0.17f);
             if(!cross(x+2,y) || !cross(x,y+2))shade=44;
@@ -130,7 +130,7 @@ public:
         const auto elapsed = vi - wake_vi_;
         const unsigned hold = 2 * vi_rate;
         if (elapsed <= hold) return 255;
-        const float fade = std::min(1.0f, static_cast<float>(elapsed - hold) * 3.0f / vi_rate);
+        const float fade = std::min(1.0f, static_cast<float>(elapsed - hold) * 3.0f / static_cast<float>(vi_rate));
         return static_cast<std::uint8_t>(std::lround(255.0f - 153.0f * fade));
     }
 };

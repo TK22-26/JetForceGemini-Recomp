@@ -62,7 +62,7 @@ int main() {
         frame.source_interval={4,60};
         frame.transforms.resize(4);
         for (unsigned i=0;i<4;++i) {
-            const float y=0.14f*i;
+            const float y=0.14f*static_cast<float>(i);
             previous.rows.push_back({i,i%3,
                 {0.1f,0,0,0,0,0.09f,0,0,0,0,1,0,-0.6f,y,0,1}});
         }
@@ -98,7 +98,7 @@ int main() {
         for (unsigned i=0;i<4;++i) {
             auto& mesh=meshes[i];
             mesh.positions={{{0,0,0}},{{1,1,0}}};
-            mesh.matrix={0.1f,0,0,0,0,0.1f,0,0,0,0,1,0,-0.6f,0.12f*i,0,1};
+            mesh.matrix={0.1f,0,0,0,0,0.1f,0,0,0,0,1,0,-0.6f,0.12f*static_cast<float>(i),0,1};
             const auto prior=mesh.matrix;
             old.rows.push_back(*jfg::sprite_row(i,i%3,mesh));
             mesh.matrix[13]+=0.04f;
@@ -124,7 +124,7 @@ int main() {
             for (unsigned i=0;i<4;++i) {
                 auto& mesh=meshes[i];
                 mesh.positions={{{0,0,0}},{{1,1,0}}};
-                mesh.matrix={0.1f,0,0,0,0,0.1f,0,0,0,0,1,0,-0.6f,(27.0f*i-32.0f)/200.0f,0,1};
+                mesh.matrix={0.1f,0,0,0,0,0.1f,0,0,0,0,1,0,-0.6f,(27.0f*static_cast<float>(i)-32.0f)/200.0f,0,1};
                 old.rows.push_back(*jfg::sprite_row(i,prior_assets[i],mesh));
                 mesh.matrix[13]+=(travel-27.0f)/200.0f;
                 now.rows.push_back(*jfg::sprite_row(i,new_assets[i],mesh));
@@ -140,7 +140,7 @@ int main() {
         const jfg::PresentationSpriteClip clip{0,1,92,288,220,600,600};
         jfg::SpriteRows old{clip,{}},now{clip,{}};
         for (unsigned i=0;i<4;++i) {
-            const float y=0.12f*i;
+            const float y=0.12f*static_cast<float>(i);
             old.rows.push_back({i,i+1,
                 {0.1f,0,0,0,0,0.08f,0,0,0,0,1,0,-0.6f,y,0,1}});
         }
@@ -148,7 +148,7 @@ int main() {
         const unsigned assets[]={2,3,5,3};
         const int ranks[]={1,2,0,-1};
         for (unsigned i=0;i<4;++i) {
-            const float y=0.12f*ranks[i]+0.025f;
+            const float y=0.12f*static_cast<float>(ranks[i])+0.025f;
             auto& m=meshes[i];m.positions={{{0,0,0}},{{1,1,0}}};
             m.matrix={0.1f,0,0,0,0,0.08f,0,0,0,0,1,0,-0.6f,y,0,1};
             now.rows.push_back(*jfg::sprite_row(i,assets[i],m));
@@ -156,7 +156,7 @@ int main() {
         jfg::PresentationHistoryFrame frame;frame.source_interval={4,60};frame.transforms.resize(4);
         require(jfg::match_rotated_sprite_rows(old,now,meshes,frame)==4);
         for (unsigned i=0;i<4;++i)
-            require(std::abs(frame.transforms[i].previous[13]-0.12f*ranks[i])<1.0e-5f);
+            require(std::abs(frame.transforms[i].previous[13]-0.12f*static_cast<float>(ranks[i]))<1.0e-5f);
         // One unchanged weapon keeps its draw slot. Its independent row motion
         // still corroborates the unchanged weapon that switched draw slots.
         std::swap(now.rows[1],now.rows[2]);

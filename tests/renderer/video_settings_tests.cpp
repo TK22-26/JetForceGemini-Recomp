@@ -94,14 +94,14 @@ int main() {
     const float edge = jfg::weapon_pad_ink_radius + jfg::weapon_slot_gap;
     const auto up = jfg::weapon_slot_rect(sprite, 0), right = jfg::weapon_slot_rect(sprite, 1);
     const auto down = jfg::weapon_slot_rect(sprite, 2), left = jfg::weapon_slot_rect(sprite, 3);
-    const float scale = up.width / sprite.width;
-    check(std::abs(up.y + ink.bottom * scale + edge) < 0.001f);
-    check(std::abs(right.x + ink.left * scale - edge) < 0.001f);
-    check(std::abs(down.y + ink.top * scale - edge) < 0.001f);
-    check(std::abs(left.x + ink.right * scale + edge) < 0.001f);
-    check(std::abs(up.x + (ink.left + ink.right) * scale / 2.0f) < 0.001f);
-    check(std::abs(right.y + (ink.top + ink.bottom) * scale / 2.0f) < 0.001f);
-    check(jfg::weapon_pad_y + up.y + ink.top * scale >= 83.0f);
+    const float scale = up.width / static_cast<float>(sprite.width);
+    check(std::abs(up.y + static_cast<float>(ink.bottom) * scale + edge) < 0.001f);
+    check(std::abs(right.x + static_cast<float>(ink.left) * scale - edge) < 0.001f);
+    check(std::abs(down.y + static_cast<float>(ink.top) * scale - edge) < 0.001f);
+    check(std::abs(left.x + static_cast<float>(ink.right) * scale + edge) < 0.001f);
+    check(std::abs(up.x + static_cast<float>(ink.left + ink.right) * scale / 2.0f) < 0.001f);
+    check(std::abs(right.y + static_cast<float>(ink.top + ink.bottom) * scale / 2.0f) < 0.001f);
+    check(jfg::weapon_pad_y + up.y + static_cast<float>(ink.top) * scale >= 83.0f);
   }
   check(jfg::weapon_slot_gap == 2.5f);
   auto art = std::make_shared<jfg::WeaponHudArt>();

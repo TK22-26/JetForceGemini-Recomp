@@ -5,3 +5,5 @@ The first CI run on draft PR #66 stopped the Linux and Windows builds and reject
 The VI-clock test uses distinct parameter names. The crash fixture selects the CRT fatal-report behavior before invoking abort. Each reviewed asset or source fixture is pinned to its byte length and hash. The RDP exception covers numeric fields verified in that exact evidence document. The working-tree hygiene check passed. The draft PR tracks the CI reruns and package status.
 
 The Linux rerun reached the SI DMA reply test and flagged its literal byte-lane XOR as a possible exponentiation typo. Naming the guest reply offset keeps the native word-swapped indexing and makes the intent explicit.
+
+The Linux build also flagged implicit integer-to-float conversions in the weapon HUD bounds, its tests and the interpolation fixtures. The corrected expressions use explicit conversions at the arithmetic boundaries.
