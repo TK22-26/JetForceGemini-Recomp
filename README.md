@@ -2,14 +2,7 @@
 
 [![Build status](https://github.com/TK22-26/JetForceGemini-Recomp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TK22-26/JetForceGemini-Recomp/actions/workflows/ci.yml)
 
-A native PC recompilation of Jet Force Gemini for Windows x64. **Version 1.5.0 supports all three
-original ROM versions: USA, PAL (Europe), and Japan (Star Twins), including the original in-game
-language options provided by each ROM.** Import your ROM, select its cartridge in the launcher,
-and click **Play**. The selected ROM is remembered between sessions.
-
-The 1.5.0 package includes one launcher and all three regional runtimes. No developer tools
-or first-run compilation are required. Keep the complete extracted package together.
-See [1.5.0 qualification and publication status](docs/releases/qualification-1.5.0.md).
+Jet Force Gemini Recomp runs natively on Windows x64. One launcher supports the USA, PAL (Europe) and Japanese (Star Twins) ROMs, including the languages in each cartridge. Import your ROM, select its cartridge and click **Play**. The launcher remembers your selection. Keep the complete extracted package together.
 
 [Get started](docs/getting-started.md) | [Documentation](docs/README.md) | [Project status](docs/status.md) |
 [Changelog](CHANGELOG.md) | [Known issues](docs/known-issues.md) | [Report a problem](docs/playtesting.md)
@@ -43,17 +36,18 @@ never uploaded. Original game content remains the property of its respective own
 | ROM regions and languages | USA, PAL (Europe) and Japan (Star Twins), with the original language options in each ROM; import multiple regions and choose which to play |
 | Playable campaign | Start-to-finish campaign run, original local multiplayer and optional content; native rendering, audio, saving and loading |
 | Modern controls | Optional mouse/keyboard and dual-stick controls for P1-P4, action bindings, separate camera/aim/scope tuning, original mapping alongside |
-| Cutscene skipping | During supported cinematics press A, B or Start to show the prompt, then hold A for one second; unsupported scripts retain playback |
+| Cutscene skipping | During supported cinematics press A, B or Start to show the prompt, then hold A to confirm; unsupported scripts retain playback |
 | Video options | Live Original/Custom/Unlimited presentation, FPS cap, VSync, blur, fog and D3D12/Vulkan switching in the Windows checkout |
+| Original N64 bug fixes | **Game > Settings > Gameplay > Fix native N64 bugs** starts On. Turn it Off to experience the original behavior. |
 | Live map and inventory | Optional companion windows with room geometry, objects, progression and locally extracted inventory artwork |
 | Optional Mods actions | Exit warps, health/enemy settings, weapon grants and Floyd unlock, with native eligibility and acknowledgement where applicable |
 | Launcher services | Settings, portable storage, local support ZIPs and optional stable-release update checks |
 
-v1.5.0 adds shared regional ROM support, cartridge selection, persistent region choice, graphics API
-selection and the reviewed controls, camera, rendering and Proton corrections.
-See the [1.5.0 source qualification](docs/releases/qualification-1.5.0.md) for validation and publication status.
-Changes on `develop` can be unreleased candidates; their individual verification status is recorded in
-[known issues](docs/known-issues.md).
+### Changes in v1.5.1
+
+The new gameplay setting covers USA departure music, camera rounding, the visible Tawfret cutscene camera, pickups showing through vines, the two stationary ship exhaust rings after rescuing Vela, and a graphics scheduler race that can freeze the Brig. The [original-game catalog](docs/original-game/bugs.md) records the evidence and regional scope.
+
+This update also corrects the white flash when selecting Juno and the flicker on Vela's Brig exit door. It reduces the slowdown near the S.S. Anubis moving platforms when using the Modern camera. [Patch qualification](docs/releases/qualification-1.5.1.md) and [known issues](docs/known-issues.md) cover test results and remaining limits.
 
 ## Controls and optional tools
 
@@ -82,9 +76,7 @@ specific bugs remain under validation. Automated tests and a successful build do
 encounter or platform correct.
 
 The [original N64 catalog](docs/original-game/README.md) records physical-hardware bugs separately
-from emulator observations and regional differences. Published v1.4.0 packages support the pinned
-US ROM. Version 1.5.0 supports the exact USA, PAL and Japanese revisions through one shared architecture;
-[regional qualification](docs/development/issues/regional-rom-support.md) records the verified
+from emulator observations and regional differences. The shared runtime architecture supports the exact USA, PAL and Japanese revisions. The [regional qualification](docs/development/issues/regional-rom-support.md) records the verified
 builds, remaining gameplay checks and release status.
 
 ## Develop

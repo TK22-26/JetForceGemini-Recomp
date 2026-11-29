@@ -1,5 +1,18 @@
 # v1.5.1 hotfix qualification
 
+## November 28 release candidate
+
+The release branch targets v1.5.1 for Windows x64 with the USA, PAL and Japanese runtimes. The November 15 archive predates these changes. The final asset inventory records the launcher commit and each runtime identity. The checks below identify which scenes were exercised. A full campaign run on this patch is outstanding.
+
+- [Original N64 bugs](../original-game/bugs.md) documents the new default-on preference and the individual regional and hardware observations.
+- [S.S. Anubis platform room](../development/issues/ss-anubis-moving-platform-slowdown.md) records the repeated slowdown, Modern camera cause and measured replay at about 119 presented frames per second.
+- [First-save Brig freeze](../development/issues/first-save-freeze-native-bugs-preview.md) records the USA On/Off replay and original scheduler checks for all three revisions.
+- The [Juno selection flash](../development/issues/juno-first-save-selection-flash.md) and [Brig exit flicker](../development/issues/brig-exit-door-flicker.md) share a raw-vertex colour-history fix. The USA D3D12 first-save replays covered character confirmation and the door approach.
+- The [widescreen pause frame](../development/issues/widescreen-pause-border.md) is under investigation for this patch.
+- The [Mizar investigation](../development/issues/github-mizar-eye-laser-crash.md) identifies the Enhanced Shadows failure and records regional fight checks. The [support investigation](../development/issues/support-fast-fail-capture.md) tracks the subsequent Windows Error Reporting integration.
+
+## November 15 candidate history
+
 Status: locally qualified source candidate, 2026-11-15 UTC. Owner review and
 publication remain pending. No remote tag, upload or release is established here.
 

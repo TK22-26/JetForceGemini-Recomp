@@ -2,17 +2,13 @@
 
 ## 1.5.1
 
-Locally qualified hotfix candidate; see the [qualification record](docs/releases/qualification-1.5.1.md).
+The [qualification record](docs/releases/qualification-1.5.1.md) tracks the patch candidate.
 
-- Capture fatal Windows game-thread exceptions outside the failing process, including
-  fast-fail reason and bounded stack evidence. Package the capture helper, populate
-  system metadata and identify unavailable captures explicitly in support exports.
-- Add qualified interpolation ownership for Mizar eye beams, glows and fireballs
-  across USA, PAL and Japanese builds, preserving simulation and texture cadence.
+- Add the default-on **Fix native N64 bugs** setting for the original music, camera, vine, ship-exhaust and graphics scheduler behaviors. The first-save Brig replay verifies the scheduler repair.
+- Fix the white flash when confirming Juno and the flickering gold panel on Vela's Brig exit. Raw triangle vertices now retain the correct colour history under interpolation.
+- Stop the Modern camera's extra collision probes from charging console time in the S.S. Anubis platform room. Speed up supported cutscene skips while preserving their destination state.
+- Fix the Enhanced Shadows failure during Mizar's eye attack, qualify the eye-beam and fireball interpolation paths, and capture fatal Windows game-thread failures in support reports. [Mizar investigation](docs/development/issues/github-mizar-eye-laser-crash.md)
 - Remove the Experimental badge and note from Modern Controls.
-
-The original #64 eye-laser crash remains under investigation; these changes repair
-reporting and presentation and do not establish its cause.
 
 ## 1.5.0
 
