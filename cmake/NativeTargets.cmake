@@ -279,6 +279,23 @@ if(JFG_ENABLE_GENERATED_CODE)
         endif()
 
         if(WIN32 AND jfg_regional_native AND JFG_BUILD_PHASE8_LIVE)
+            set(jfg_scheduler_generator "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/prepare_scheduler_completion.py")
+            set(jfg_scheduler_metadata "${JFG_GENERATED_ROOT}/game-descriptor.json"
+                "${JFG_GENERATED_ROOT}/game-bindings.json" "${JFG_GENERATED_ROOT}/support/lookup_table.c")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${jfg_scheduler_generator}" ${jfg_scheduler_metadata})
+            execute_process(COMMAND "${Python3_EXECUTABLE}" "${jfg_scheduler_generator}"
+                --generated-root "${JFG_GENERATED_ROOT}" --source
+                OUTPUT_VARIABLE jfg_scheduler_input OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+            set(jfg_scheduler_body "${CMAKE_CURRENT_BINARY_DIR}/phase6-private/scheduler-completion.c")
+            add_custom_command(OUTPUT "${jfg_scheduler_body}"
+                COMMAND "${Python3_EXECUTABLE}" "${jfg_scheduler_generator}"
+                    --generated-root "${JFG_GENERATED_ROOT}" --output "${jfg_scheduler_body}"
+                DEPENDS "${jfg_scheduler_generator}" ${jfg_scheduler_metadata} "${jfg_scheduler_input}" VERBATIM)
+            add_library(jfg_scheduler_completion OBJECT "${jfg_scheduler_body}")
+            _jfg_set_generated_target(jfg_scheduler_completion "${JFG_GENERATED_ROOT}/include" "${JFG_GENERATED_ROOT}")
+            target_sources(jfg-native-boot PRIVATE $<TARGET_OBJECTS:jfg_scheduler_completion>)
+            target_compile_definitions(jfg-native-boot PRIVATE JFG_SCHEDULER_COMPLETION_FIX=1)
+
             # Only presentation-added probes use this private, untimed copy.
             set(jfg_camera_generator "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/prepare_camera_probe.py")
             set(jfg_camera_metadata "${JFG_GENERATED_ROOT}/native-operations.json"

@@ -47,6 +47,12 @@ and [published qualification](../releases/qualification-1.4.0.md).
 See the [issue history](../development/issues/flight-transition-missing-music.md)
 and [regional observations](regional-differences.md).
 
+## Confirmed in the original game code
+
+### Graphics task can finish without waking the game thread
+
+The November 27 USA preview froze during movement in the S.S. Anubis Brig after loading the first save. A clone-shadow task had finished while the main thread still waited for its completion. The original USA, PAL and Japanese scheduler routines can each drop that message when the display processor finishes first and the signal processor completes a task after a yield request. In the verified USA preview, **Fix native N64 bugs** On uses the game's normal completion path in that case. Off restores the original scheduler. Console frequency has not been measured. [First-save investigation](../development/issues/first-save-freeze-native-bugs-preview.md).
+
 ## Owner-reported native bugs
 
 ### N64-004: Ship boosters stay in place during Juno's departure

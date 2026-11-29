@@ -47,6 +47,10 @@ Pending verification.
 - Pending: owner visual review.
 - Per-vertex shade colours (CPU lighting) are blended in `fix22`. Still not blended: fill-colour rectangles, lit (`G_LIGHTING`) vertices, whose colour RT64 computes on the GPU, and any change with no previous value (an effect's first frame). A mesh whose shape changes between updates (a deforming effect) keeps its native colour step.
 
+## November 28 draw ownership correction
+
+The original colour-history traversal consumed indexed mesh faces for raw RDP rectangles and triangles. That allowed a new full-screen effect to inherit an unrelated mesh colour and shifted the indices used by later draws. The local USA preview now follows RT64's separate vertex streams. Quick character selection and the Brig door were verified with captured presentations at 120 FPS. [Juno selection](juno-first-save-selection-flash.md) and [Vela exit door](brig-exit-door-flicker.md).
+
 ## Lessons for future ports and changes
 
 - The F3DDKR adapter's interpolation preparation runs before RT64's `fullSync`. Per-call state must be changed in the call descriptors, not in the draw-data vectors `fullSync` fills afterwards. A blend counter in the trace caught this; a build and a passing fight did not.

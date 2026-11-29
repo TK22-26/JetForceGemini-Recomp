@@ -46,6 +46,18 @@
 #include <unordered_map>
 
 namespace jfg {
+std::span<const std::uint32_t> consume_indexed_draw_faces(const RT64::Projection& projection,
+    std::uint32_t triangles, std::span<const std::uint32_t> indices, std::size_t& cursor) {
+    if (!projection.usesViewport()) return {};
+    if (cursor > indices.size() || triangles > (indices.size() - cursor) / 3U) {
+        cursor = indices.size();
+        return {};
+    }
+    const auto faces = indices.subspan(cursor, static_cast<std::size_t>(triangles) * 3U);
+    cursor += faces.size();
+    return faces;
+}
+
 namespace {
 
 constexpr std::uint8_t kOpDmaMatrix = 0x01U;
@@ -2069,8 +2081,7 @@ void prepare_interpolation(Context& context, RT64::State& state) {
                 const auto& projection=pair.projections[p];
                 for (unsigned i=0; i<projection.gameCallCount && i<projection.gameCalls.size(); ++i, ++ordinal) {
                     const auto& call=projection.gameCalls[i].callDesc;
-                    const auto start=cursor;
-                    cursor+=static_cast<std::size_t>(call.triangleCount)*3U;
+                    const auto faces = consume_indexed_draw_faces(projection, call.triangleCount, data.faceIndices, cursor);
                     const auto span=[](std::int32_t lo,std::int32_t hi) {
                         const auto d=(std::int64_t(hi)-std::int64_t(lo))/4;
                         return static_cast<unsigned>(std::clamp<std::int64_t>(d,0,4096));
@@ -2078,10 +2089,10 @@ void prepare_interpolation(Context& context, RT64::State& state) {
                     const unsigned rect_w=span(call.rect.ulx,call.rect.lrx), rect_h=span(call.rect.uly,call.rect.lry);
                     std::uint32_t shade=0U; unsigned matrix=0xFFFFU; std::uint64_t actor=0U;
                     float alpha_min=-1.0f;
-                    for (std::size_t t=start; t<cursor && t<data.faceIndices.size(); ++t) {
-                        const auto v=data.faceIndices[t];
+                    for (std::size_t t=0; t<faces.size(); ++t) {
+                        const auto v=faces[t];
                         if (v*4U+3U>=data.normColBytes.size() || v>=data.worldIndices.size()) continue;
-                        if (t==start) {
+                        if (t==0) {
                             shade=(std::uint32_t(data.normColBytes[v*4U])<<24U)|(std::uint32_t(data.normColBytes[v*4U+1U])<<16U)|
                                   (std::uint32_t(data.normColBytes[v*4U+2U])<<8U)|data.normColBytes[v*4U+3U];
                             matrix=data.worldIndices[v];
@@ -2527,12 +2538,11 @@ void prepare_interpolation(Context& context, RT64::State& state) {
                 auto& projection=pair.projections[p];
                 for (unsigned i=0; i<projection.gameCallCount && i<projection.gameCalls.size(); ++i) {
                     auto& call=projection.gameCalls[i].callDesc;
-                    const auto start=cursor;
-                    cursor+=static_cast<std::size_t>(call.triangleCount)*3U;
+                    const auto faces = consume_indexed_draw_faces(projection, call.triangleCount, data.faceIndices, cursor);
                     std::uint64_t base=0xcbf29ce484222325ULL;
                     bool identified=false;
-                    if (call.triangleCount>0U && start<data.faceIndices.size()) {
-                        const auto v=data.faceIndices[start];
+                    if (!faces.empty()) {
+                        const auto v=faces.front();
                         const unsigned m=v<data.worldIndices.size()?data.worldIndices[v]:0xFFFFFFFFU;
                         const bool matched=m<frame->transforms.size() && frame->transforms[m].matched;
                         const auto owner=billboard_owners.find(m);

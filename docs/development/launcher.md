@@ -259,7 +259,7 @@ presentation. [Implementation and validation](issues/launcher-notification-stack
 
 ## Original N64 bug fixes (local candidate)
 
-Open **Game > Settings...** and use **Fix native N64 bugs** under **Gameplay**. It starts On for new and existing profiles. Switch it Off to restore the original USA departure music selections, camera angle steps, Tawfret camera prop, pickups showing through vines and stationary ship exhaust. Both the desktop window and the in-game **Video > Enhancements** menu save the same preference immediately. Music changes take effect on a subsequent departure.
+Open **Game > Settings...** and use **Fix native N64 bugs** under **Gameplay**. It starts On for new and existing profiles. Switch it Off to restore the original USA departure music selections, camera angle steps, Tawfret camera prop, pickups showing through vines and stationary ship exhaust. Off also restores an original graphics scheduler race that can freeze the Brig after loading the first save. Both the desktop window and the in-game **Video > Enhancements** menu save the same preference immediately. Music changes take effect on a subsequent departure.
 
 ## Data folder (v1.3 candidate)
 

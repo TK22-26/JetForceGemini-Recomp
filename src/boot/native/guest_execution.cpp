@@ -7,6 +7,10 @@
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 #include "../rcp/cached_instructions.hpp"
 #include "../rcp/cached_integer_loop.hpp"
+#if defined(JFG_SCHEDULER_COMPLETION_FIX)
+extern "C" const unsigned jfg_rsp_handler_address;
+extern "C" void jfg_fixed_rsp_handler(std::uint8_t*, recomp_context*);
+#endif
 #if defined(JFG_CAMERA_PROBE_ENABLED)
 extern "C" int jfg_camera_probe(std::uint8_t*, std::size_t, recomp_context*, int);
 #endif
@@ -16,6 +20,13 @@ extern "C" recomp_func_t* jfg_cutscene_pool_variant(unsigned target);
 #endif
 #endif
 namespace jfg::boot::native::detail {
+#if defined(JFG_SCHEDULER_COMPLETION_FIX)
+extern "C" void jfg_note_late_graphics_yield(unsigned task) {
+  auto& state = *static_cast<State*>(jfg_original_timing_state);
+  if (state.gameplay_trace)
+    state.gameplay_trace.event("graphics-late-yield-complete", {state.vi_retraces, task, state.controller_samples});
+}
+#endif
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
 #include "../flying_motion.inl"
 #include "flight_timing.hpp"
@@ -3432,6 +3443,11 @@ int dispatch(void *opaque, std::int32_t address, std::uint8_t *rdram,
 #endif
 
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+#if defined(JFG_SCHEDULER_COMPLETION_FIX)
+        if (state.original_bug_fixes && target_metadata.is_overlay == 0U && target == jfg_rsp_handler_address) {
+          jfg_fixed_rsp_handler(rdram, context);
+        } else
+#endif
 #if defined(JFG_NATIVE_CUTSCENE_POOL_ENABLED)
         // Select the private variant only at the ordinary resident-call boundary.
         // Its generated prologue, continuation handling and mutating tail stay intact.

@@ -28,6 +28,29 @@ void require(const bool condition, const char* message) {
 }
 void interrupt() {}
 
+void indexed_draw_faces_case() {
+    RT64::Projection projection{};
+    // The workload starts partway through a shared index buffer. A raw clear
+    // between two meshes must not pick up or consume the following door face.
+    const std::array<std::uint32_t, 7> indices{99, 10, 11, 12, 20, 21, 22};
+    std::size_t cursor = 1;
+    const auto take = [&](RT64::Projection::Type type, std::uint32_t triangles) {
+        projection.type = type;
+        return jfg::consume_indexed_draw_faces(projection, triangles, indices, cursor);
+    };
+    using Type = RT64::Projection::Type;
+    const auto world = take(Type::Perspective, 1);
+    require(world.size() == 3 && world.front() == 10, "World draw must start at the workload offset");
+    require(take(Type::Rectangle, 2).empty(), "A fade rectangle must have no mesh colour owner");
+    require(take(Type::Triangle, 1).empty(), "Raw RDP triangles use their own vertex stream");
+    const auto door = take(Type::Orthographic, 1);
+    require(door.size() == 3 && door.front() == 20 && cursor == indices.size(),
+            "Draws after a rectangle must retain their indexed faces");
+    cursor = 5;
+    require(take(Type::Perspective, 1).empty() && cursor == indices.size(),
+            "An incomplete indexed face must have no colour owner");
+}
+
 void enhanced_shadow_collection_case() {
     RT64::Workload work;
     work.fbPairCount=1;work.fbPairs.resize(1);
@@ -795,6 +818,7 @@ static void enhanced_main_light_case() {
 }
 
 int main() {
+    indexed_draw_faces_case();
     native_screen_effect_copy_case();
     menu_icon_alpha_case(false,true);menu_icon_alpha_case(true,true);menu_icon_alpha_case(false,false);
     level_solid_core_draw_case();
