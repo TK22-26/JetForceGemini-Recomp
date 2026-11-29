@@ -357,7 +357,7 @@ inline std::uint8_t modern_weapon_press(std::uint64_t actions,std::uint16_t& pre
     const auto held=static_cast<std::uint16_t>(actions>>static_cast<unsigned>(ModernAction::equip_pistol));
     const auto pressed=static_cast<unsigned>(held & ~previous);
     previous=held;
-    return enabled && pressed?static_cast<std::uint8_t>(std::countr_zero(pressed)+1U):0U;
+    return enabled && pressed?static_cast<std::uint8_t>(std::countr_zero(pressed) + 1):0U;
 }
 template<class Down> ModernActionSample sample_modern_keyboard(const ModernControlsConfig &c,Down down,
         bool menu=false,bool mission_objectives=false) {

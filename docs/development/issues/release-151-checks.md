@@ -11,3 +11,5 @@ The Linux build also flagged implicit integer-to-float conversions in the weapon
 Subsequent Linux compilation found the same implicit conversions in rain and reticle interpolation and in the audio staging position. Those conversions are now explicit. A reticle test initializes its optional origin explicitly.
 
 The policy suite found three native headers absent from the explicit evidence-input inventory. The inventory now includes the cutscene query, rain capture and reticle capture headers. The native source closure regression passes locally.
+
+Both Linux GCC configurations passed all 123 tests. Clang flagged a signed/unsigned addition while numbering the pressed weapon key. The key index now uses the signed result type of the bit-count operation before the existing checked-width conversion.
