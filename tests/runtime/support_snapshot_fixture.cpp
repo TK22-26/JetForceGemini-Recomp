@@ -58,7 +58,9 @@ int wmain(int argc, wchar_t **argv) {
         if(!thread)return 93;WaitForSingleObject(thread,INFINITE);CloseHandle(thread);return 94;
     }
     if (argc == 2 && (std::wcscmp(argv[1], L"abort") == 0 || std::wcscmp(argv[1], L"terminate") == 0)) {
-        SetUnhandledExceptionFilter(fixture_crash);_set_abort_behavior(0,_WRITE_ABORT_MSG);
+        SetUnhandledExceptionFilter(fixture_crash);
+        // Exercise the retail CRT reporting path even in a Debug test build.
+        _set_abort_behavior(_CALL_REPORTFAULT, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
         if(std::wcscmp(argv[1],L"abort")==0)std::abort();else std::terminate();
     }
     if (argc == 2 && std::wcscmp(argv[1],L"handled")==0) {

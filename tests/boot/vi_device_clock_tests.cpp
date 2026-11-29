@@ -113,10 +113,10 @@ int main() {
         repeated_line.source_beats_between(start, start + 98304) == 0,
         "zero horizontal scale removes the measured pixel transfers");
   jfg::boot::ViScanoutCursor cursor;
-  const auto compare_window = [&](const auto& device, std::uint64_t first, std::uint64_t last) {
-    const auto window = cursor.observe(device, first, last);
-    const auto now = device.scanout_at(first);
-    const auto future = device.source_beats_between(first, last);
+  const auto compare_window = [&](const auto& device, std::uint64_t start_tick, std::uint64_t end_tick) {
+    const auto window = cursor.observe(device, start_tick, end_tick);
+    const auto now = device.scanout_at(start_tick);
+    const auto future = device.source_beats_between(start_tick, end_tick);
     check(window && now && future && window->current.source_read_beats == now->source_read_beats &&
           window->current.visible_line_starts == now->visible_line_starts && window->next_beats == *future,
           "cached and independent scanout observations agree");

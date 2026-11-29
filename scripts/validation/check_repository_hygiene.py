@@ -429,6 +429,11 @@ def scan_blob(data: bytes, label: str, *, enforce_size: bool = True) -> list[str
     return [error for error in errors if not (
         ("size" in allowed and error.startswith(label + ": tracked file is "))
         or ("binary" in allowed and error == label + ": binary content is not allowlisted")
+        or ("dpc-buffer-counter" in allowed and re.fullmatch(
+            re.escape(label) + r":\$\.(?:direct_rdp_prefix_control\.clock_comparisons\[\d+\]\.(?:quiet|read1)"
+            r"|in_game_bus_controls\.device_results\.\w+\.\w+\.dpc_medians)\.buffer: forbidden private-body JSON field",
+            error,
+        ))
         or any(error == label + ": " + kind for kind in allowed if kind not in ("size", "binary"))
     )]
 

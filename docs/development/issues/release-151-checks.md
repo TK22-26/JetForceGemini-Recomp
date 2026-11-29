@@ -1,0 +1,5 @@
+# v1.5.1 release checks
+
+The first CI run on draft PR #66 stopped the Linux and Windows builds and rejected several tracked files in the history check. Linux treated shadowed lambda parameters in the VI-clock regression as errors. On Windows the Debug CRT returned status 3 on abort, so the fixture missed the fatal report observed in retail builds. The history findings included updated controller artwork, synthetic instructions and RDP buffer-busy counter medians. This was a release blocker.
+
+The VI-clock test uses distinct parameter names. The crash fixture selects the CRT fatal-report behavior before invoking abort. Each reviewed asset or source fixture is pinned to its byte length and hash. The RDP exception covers numeric fields verified in that exact evidence document. The working-tree hygiene check passed. The draft PR tracks the CI reruns and package status.

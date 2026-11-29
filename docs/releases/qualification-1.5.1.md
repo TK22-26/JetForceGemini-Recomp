@@ -85,3 +85,7 @@ unchanged hash-locked dependency set. The initial Python 3.13 dependency attempt
 was correctly rejected because the lock admits CPython 3.11 binary wheels.
 No dependency pin/hash was relaxed. The owner explicitly requested no deployment;
 local completion does not authorize a push, tag, upload or publication.
+
+## November 28 release checks
+
+The draft PR's initial Linux build found lambda parameters shadowing earlier VI-clock test values. The Windows Debug crash fixture also took the CRT's quiet abort path instead of exercising the fatal report used by the release runtime. The fixture now selects that reporting path and the Linux test uses distinct parameter names. The source-history check identified authored controller artwork, synthetic compiler fixtures and numeric RDP counter readings. Their exact reviewed Git blobs are registered in the repository hygiene inventory. CI reruns and final regional package verification are pending.

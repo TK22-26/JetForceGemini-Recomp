@@ -919,6 +919,118 @@
         "binary"
       ],
       "reason": "Owner-requested current native launcher screenshot with all three ROM tiles; synthetic profile labels, no ROM bytes, extracted game assets or personal data."
+    },
+    {
+      "git_blob": "18a56ae05dd504b29a7f84b3e866649ce0f9444d",
+      "sha256": "fcf3042466ddd8c1da706fc26f5669d00d12bcf328bbe261b47a03b6f11e7dad",
+      "bytes": 32970,
+      "path": "launcher/ui/assets/controls-art/ui-details.png",
+      "exceptions": [
+        "binary"
+      ],
+      "reason": "Updated authored controller UI atlas. The matching SVG and existing asset review identify the toolbar controls and crosshair."
+    },
+    {
+      "git_blob": "3105ec16e1b34ecf0c9ac084cdeaf922fd68c2a3",
+      "sha256": "64969201ba191188d8faca4ed295f35f7ce3a5a13bbe8b8cc225515bd60b3492",
+      "bytes": 491564,
+      "path": "launcher/ui/assets/controls-art/ui-details.tga",
+      "exceptions": [
+        "binary"
+      ],
+      "reason": "Native texture export of the authored controller UI atlas, paired with the PNG and SVG."
+    },
+    {
+      "git_blob": "c42bcff77942afca63cf9cfef2ba70e478ea93bd",
+      "sha256": "981d5f2f872b7ef5b1617cc8341bb6320cf6874f4206c93a2eeb6e6ea309e8ea",
+      "bytes": 3946,
+      "path": "scripts/build/prepare_scheduler_completion.py",
+      "exceptions": [
+        "contains a generated-recompilation marker"
+      ],
+      "reason": "Private-input transformer matches the generated ABI function declaration. The public file has no generated function body or ROM bytes."
+    },
+    {
+      "git_blob": "5541db58c6f992c7582292b74294066a4e306c30",
+      "sha256": "8eb44d24d04f57b9f892d8b2168935d8c7870ceb2d072d07e0a3b9c93a221583",
+      "bytes": 14306,
+      "path": "scripts/diagnostics/native_timing_spans.py",
+      "exceptions": [
+        "contains repeated identical opaque payload chunks",
+        "contains a spaced hexadecimal payload"
+      ],
+      "reason": "Handwritten instruction classifier lists MIPS operation numbers and C argument types."
+    },
+    {
+      "git_blob": "9d08a3b3bb599d1e60ca824a3990d92e26921c78",
+      "sha256": "c3b669970eb0e0b9f3128f5295148185f31cec7c1046229cd14e0136f3c219df",
+      "bytes": 1416,
+      "path": "tests/boot/make_rsp_block_fixture.py",
+      "exceptions": [
+        "contains a spaced hexadecimal payload"
+      ],
+      "reason": "Synthetic RSP instructions constructed from an explicit opcode list for the native compiler fixture."
+    },
+    {
+      "git_blob": "f988d231b83c3206586fa4b138a706d882b720d7",
+      "sha256": "ecb797208a388c73513f94ec36cf33db59884da65af944eeb0e6b29722ce7abe",
+      "bytes": 1743,
+      "path": "tests/build/test_native_cutscene_inflate.py",
+      "exceptions": [
+        "contains a generated-recompilation marker"
+      ],
+      "reason": "Handwritten synthetic generated-ABI text for testing the source transformer."
+    },
+    {
+      "git_blob": "f87a01840523bab1215c2e1b85492a1022f7c5a4",
+      "sha256": "a205ea69e11e2f96e7e3d743d039384b465df5c5a9749b7f19156212887cf259",
+      "bytes": 2042,
+      "path": "tests/build/test_native_cutscene_pool.py",
+      "exceptions": [
+        "contains a generated-recompilation marker"
+      ],
+      "reason": "Handwritten synthetic generated-ABI text for testing the source transformer."
+    },
+    {
+      "git_blob": "4139ff534fe8e64ee667f92c957319bdba43e20a",
+      "sha256": "4ae6de0ba6707debed35acaa5d0a2a6fe84bc7dd8813fb79e9d591280d377bc8",
+      "bytes": 3180,
+      "path": "tests/diagnostics/test_native_counted_loops.py",
+      "exceptions": [
+        "contains a generated-recompilation marker"
+      ],
+      "reason": "Constructed compiler syntax fixture exercising the loop recognizer."
+    },
+    {
+      "git_blob": "262d7c45c46cf906929aaa5fa04996a19ddf32f3",
+      "sha256": "e3e9216df6844773dc6946244b04e4d4a6ffa39fe91df3136b76f04552d80e5a",
+      "bytes": 15379,
+      "path": "tests/diagnostics/test_native_timing_spans.py",
+      "exceptions": [
+        "contains repeated opaque payload chunks",
+        "contains repeated identical opaque payload chunks"
+      ],
+      "reason": "Synthetic IEEE floating-point edge bit patterns and repeated C argument types."
+    },
+    {
+      "git_blob": "1182e2b5295092f9aee6a21951ec43fa50b04146",
+      "sha256": "41687b73a98181befa7818ee054caffc33930b541bd2054250cdc09534cf25ec",
+      "bytes": 2802,
+      "path": "tests/runtime/test_native_collision.py",
+      "exceptions": [
+        "contains a generated-recompilation marker"
+      ],
+      "reason": "Synthetic compiler declaration tests the native collision body selector."
+    },
+    {
+      "git_blob": "b3b5b2fc1a5c056601b79aa3805728c2f5106e66",
+      "sha256": "1c1be73b0fe269911a9c1d6f064e585de510950d9d8d7b233edec611d45ef620",
+      "bytes": 248678,
+      "path": "docs/evidence/physical-rcp-workloads-20261119.json",
+      "exceptions": [
+        "dpc-buffer-counter"
+      ],
+      "reason": "The buffer fields in this exact hardware evidence file are scalar RDP buffer-busy clock readings and medians."
     }
   ]
 }
