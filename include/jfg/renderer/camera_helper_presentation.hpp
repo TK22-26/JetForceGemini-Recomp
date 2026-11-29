@@ -13,8 +13,8 @@ namespace jfg {
 class CameraHelperPresentationScope {
 public:
   CameraHelperPresentationScope(const RendererGameLayout& layout,std::span<std::uint8_t> bytes,
-                                std::uint32_t target, std::uint32_t actor) {
-    if (target != layout.draw_object) return;
+                                std::uint32_t target, std::uint32_t actor, bool enabled = true) {
+    if (!enabled || target != layout.draw_object) return;
     const PresentationGuestView ram(bytes);
     // Check the revision-bound draw gate before using its a3 actor/hidden-bit ABI.
     if (!layout.camera_entry.matches(ram) || !layout.camera_flags.matches(ram) ||

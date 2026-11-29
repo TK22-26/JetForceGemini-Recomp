@@ -16,7 +16,7 @@ class PrebuiltReleaseTests(unittest.TestCase):
         self.root = Path(self.tmp.name); runtime = self.root / 'runtime'; runtime.mkdir()
         launcher = self.root / 'launcher.exe'; launcher.write_bytes(b'MZsynthetic-launcher')
         for name in package.RUNTIME_FILES: (runtime / name).write_bytes(b'MZsynthetic-runtime')
-        (runtime / 'jfg-native-boot.exe.support').write_text('build_dirty=0\nbuild_source=fixture\nbuild_runtime_sha256=' + package.digest(runtime / 'jfg-native-boot.exe') + '\n')
+        (runtime / 'jfg-native-boot.exe.support').write_text('build_dirty=0\nbuild_source=fixture\nbuild_runtime_sha256=' + package.digest(runtime / 'jfg-native-boot.exe') + '\nbuild_capture_sha256=' + package.digest(runtime / 'jfg-support-capture.exe') + '\nbuild_wer_sha256=' + package.digest(runtime / 'jfg-wer-capture.dll') + '\n')
         self.write_manifest(runtime, 'us')
         self.describe = self.enterContext(mock.patch.object(program_bundle, 'describe', side_effect=lambda path: json.loads((path.parent / program_bundle.MANIFEST_NAME).read_text(encoding='utf-8'))['identity']))
         self.version = '1.1.0-beta.1'

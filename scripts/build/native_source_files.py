@@ -6,7 +6,9 @@ binds current captures and rejects missing inputs rather than silently globbing.
 
 NATIVE_MODULE_FILES = (
     'src/boot/native/controller_input.cpp',
+    'src/boot/native/cutscene_pool_query.hpp',
     'src/boot/native/event_journal.hpp',
+    'src/boot/native/flight_timing.hpp',
     'src/boot/native/gameplay_scopes.hpp',
     'src/boot/native/generated_overlay_table.cpp',
     'src/boot/native/generated_overlay_table.hpp',
@@ -22,6 +24,8 @@ NATIVE_MODULE_FILES = (
     'src/boot/native/overlay_loading.cpp',
     'src/boot/native/process_supervisor.cpp',
     'src/boot/native/process_supervisor.hpp',
+    'src/boot/native/rain_capture.hpp',
+    'src/boot/native/reticle_capture.hpp',
     'src/boot/native/rom_image.cpp',
     'src/boot/native/runtime_constants.hpp',
     'src/boot/native/runtime_diagnostics.cpp',
@@ -29,12 +33,15 @@ NATIVE_MODULE_FILES = (
     'src/boot/native/runtime_services.hpp',
     'src/boot/native/runtime_state.hpp',
     'src/boot/native/save_storage.cpp',
+    'src/boot/native/weapon_hud_art.hpp',
+    'src/boot/native/weapon_hud_scope.hpp',
 )
 
 NATIVE_MODULE_CLOSURE = (
     "scripts/build/native_source_files.py",
     "cmake/NativeTargets.cmake",
     "src/boot/flying_motion.inl",
+    "include/jfg/boot/rcp_task_clock.hpp",
     "include/jfg/game/descriptor.hpp",
     "src/game/descriptor.cpp",
     "include/jfg/game/bindings.hpp",

@@ -17,6 +17,7 @@
 
 namespace jfg::boot::native {
 int describe();
+bool default_device_play_clock() noexcept;
 int run(const char *executable_path, const char *rom_path, unsigned watchdog_ms,
         bool child_mode, const char *child_token, const char *marker_handle,
         unsigned retrace_target, unsigned poll_target, bool play_mode);
@@ -386,9 +387,9 @@ int wmain(int argc, wchar_t **argv) {
       {"JFG_DIAGNOSTIC_TEXTURE_UPLOAD_RESERVE", "1"},
     };
     char reference_play_flag[2]{};
-    const bool reference_play_clock = GetEnvironmentVariableA(
+    const bool reference_play_clock = jfg::boot::native::default_device_play_clock() || (GetEnvironmentVariableA(
         "JFG_DIAGNOSTIC_REFERENCE_PLAY_CLOCK", reference_play_flag, 2U) == 1U &&
-        reference_play_flag[0] == '1';
+        reference_play_flag[0] == '1');
     for (const auto &setting : settings) {
       // Reference-clock Play must execute the modeled guest CPU paths.
       // Keep presentation upload optimizations independent of that choice.

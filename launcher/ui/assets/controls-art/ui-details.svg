@@ -8,4 +8,5 @@
 <circle cx="54" cy="54" r="18"/>
 <path d="M54 37v14M54 57v14M37 54h14M57 54h14"/>
 </g><circle cx="54" cy="54" r="1.8" fill="#6fd3ee"/>
+<path d="M81.4 1.4l5.2 5.2m0-5.2l-5.2 5.2" fill="none" stroke="white" stroke-width="1.6" stroke-linecap="round"/>
 </svg>

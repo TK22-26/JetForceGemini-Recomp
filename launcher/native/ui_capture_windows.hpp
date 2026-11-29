@@ -3,7 +3,7 @@
 namespace jfg::frontend {
 // DirectComposition can place UI over the game and its input shield. An HWND
 // swap chain cannot: WS_CLIPCHILDREN excludes even an unpainted child rectangle.
-// Its panels use an owned popup surface; the game stays visible during capture.
+// Fallback panels have their own swap chain. The game stays visible during capture.
 inline HWND sync_ui_capture_windows(HWND root, HWND viewport, HWND render,
                                     HWND shield, bool composition, bool capturing) {
     if (!composition && viewport) {
@@ -14,7 +14,9 @@ inline HWND sync_ui_capture_windows(HWND root, HWND viewport, HWND render,
     const bool show_shield=composition && capturing;
     if (shield && (IsWindowVisible(shield)!=FALSE)!=show_shield)
         ShowWindow(shield,show_shield?SW_SHOWNOACTIVATE:SW_HIDE);
-    if (show_shield)
+    // Reordering a window underneath the pointer produces more mouse messages.
+    // The next capture sync only needs to raise the shield if another child took its place.
+    if (show_shield && GetTopWindow(root) != shield)
         SetWindowPos(shield,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     return show_shield?shield:root;
 }

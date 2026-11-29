@@ -42,7 +42,8 @@
   std::string mcControl(const std::string& action,const std::string& body,const std::string& cls="",bool selected=false,bool disabled=false) const {
     const bool close=cls.find("mc-overlay-close")!=std::string::npos;
     const bool clear=cls.find("mc-row-clear")!=std::string::npos;
-    const std::string content=close || clear?"<span class=\"mc-close-icon\"><span/><span/></span>":
+    const std::string content=clear?"<img class=\"mc-clear-icon\" src=\"controls-art/ui-details.tga\" rect=\"320 0 32 32\"/>":
+      close?"<span class=\"mc-close-icon\"><span/><span/></span>":
       body.find('<')==std::string::npos?"<span>"+body+"</span>":body;
     return "<button id=\"action-"+action+"\" data-action=\""+action+"\" class=\"mc-button "+cls+
       (selected?" selected":"")+(disabled?" disabled":"")+"\""+(disabled?" disabled=\"disabled\"":"")+
@@ -139,12 +140,11 @@
       const bool selected=modernMode()==active;
       html+=mcControl(active?"mc-style-modern":"mc-style-mapping",
         "<img class=\"mc-radio\" src=\"controls-art/ui-details.tga\" rect=\""+std::string(selected?"64 128 64 64":"0 128 64 64")+"\"/><span class=\"mc-style-copy\"><span class=\"mc-style-name\">"+
-        std::string(active?"Modern Controls <span class=\"mc-badge\">EXPERIMENTAL</span>":"Controller Mapping")+
+        std::string(active?"Modern Controls":"Controller Mapping")+
         "</span><span class=\"mc-style-desc\">"+(active?(pcKeyboard()?"Modern PC controls: WASD to move, mouse to look and aim.":"Movement, aiming and action bindings made for modern controllers."):(pcKeyboard()?"Map keys and mouse buttons to the original game controls.":"Map your inputs to the original game controls."))+"</span></span>",
         "mc-style-choice",selected,active && modernInvalid[player]);
     }
-    const std::string note="Modern Controls is experimental.";
-    html+="</div><span class=\"mc-style-note\">"+note+"</span></div>";
+    html+="</div></div>";
     if(modernInvalid[player])html+="<div class=\"mc-warning\">Modern profile could not be read. "+modernButton("mc-repair","Restore modern defaults")+"</div>";
     return html;
   }
@@ -396,13 +396,25 @@
       "Roll left while crouched or crawling.", "Roll right while crouched or crawling.",
       "Switch between strafing and free movement. Aiming always uses strafing."
     };
-    static_assert(std::size(descriptions)==jfg::kModernActionCount);
+    static_assert(std::size(descriptions)==static_cast<std::size_t>(jfg::ModernAction::dpad_up));
+    if(index>=static_cast<std::size_t>(jfg::ModernAction::equip_pistol) && index<jfg::kModernActionCount)
+      return "Select this weapon when the current character owns it.";
+    if(index>=std::size(descriptions) && index<jfg::kModernActionCount)
+      return "Send the original D-pad direction. Press it on the Weapons screen to assign a favorite.";
     return index<std::size(descriptions)?descriptions[index]:"";
   }
   std::string modernPickerHtml(bool captureAction=false,bool scopeOnly=false) {
     struct ActionGroup {const char* title;std::vector<int> actions;};
-    const std::vector<ActionGroup> groups{{"MOVEMENT & COMBAT",{13,14,15,16,17,0,1,2,3,static_cast<int>(jfg::ModernAction::roll_left),static_cast<int>(jfg::ModernAction::roll_right),static_cast<int>(jfg::ModernAction::movement_toggle),4}},
+    std::vector<ActionGroup> groups{{"MOVEMENT & COMBAT",{13,14,15,16,17,0,1,2,3,static_cast<int>(jfg::ModernAction::roll_left),static_cast<int>(jfg::ModernAction::roll_right),static_cast<int>(jfg::ModernAction::movement_toggle),4}},
       {"WEAPONS",{5,6}},{"SNIPER SCOPE",{7,8,9}},{"SYSTEM",{10}},{"MENUS",{11,12,18,19,20,21,22}}};
+    groups.push_back({"N64 D-PAD",{}});
+    for(int i=int(jfg::ModernAction::dpad_up);i<int(jfg::ModernAction::equip_pistol);++i)
+      groups.back().actions.push_back(i);
+    if(pcKeyboard()) {
+      groups.push_back({"SELECT WEAPON",{}});
+      for(int i=int(jfg::ModernAction::equip_pistol);i<int(jfg::ModernAction::count);++i)
+        groups.back().actions.push_back(i);
+    }
     const auto& binds=pcKeyboard()?modern[player].keys:modern[player].pad;
     std::string html="<div class=\"mc-picker-list\">";
     for(const auto& group:groups) {

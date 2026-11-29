@@ -470,6 +470,9 @@ internal static class FrontendBridge
         internal FrontendSupport(string action)
         {
             Session = new SupportSession(SupportSession.Root, action);
+            try { Session.SystemDetails(); }
+            catch (IOException) { Session.Write("diagnostic=system-partial"); }
+            catch (UnauthorizedAccessException) { Session.Write("diagnostic=system-partial"); }
         }
         public void Dispose()
         {

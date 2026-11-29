@@ -1,6 +1,7 @@
 #pragma once
 #include "blur_settings.hpp"
 #include "graphics_api.hpp"
+#include <atomic>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 
 namespace jfg {
 enum class FrameRateMode { original, custom, unlimited };
+inline std::atomic<bool> show_controller_weapon_shortcuts{true};
 struct VideoSettings {
   FrameRateMode mode = FrameRateMode::original;
   unsigned fps = 60;
@@ -17,6 +19,7 @@ struct VideoSettings {
   BlurMode blur = BlurMode::reduced;
   unsigned fog_percent = 100;
   GraphicsApi graphics_api = GraphicsApi::automatic;
+  bool weapon_shortcuts = true;
 };
 inline bool valid_video_settings(const VideoSettings &settings) {
   return (settings.mode == FrameRateMode::original ||
@@ -86,6 +89,10 @@ parse_video_settings(std::string_view text) {
       else if (value == "reduced") result.blur = BlurMode::reduced;
       else if (value == "original") result.blur = BlurMode::original;
       else return std::nullopt;
+    } else if (key == "weapon_shortcuts") {
+      bit = 128;
+      if (value != "0" && value != "1") return std::nullopt;
+      result.weapon_shortcuts = value == "1";
     } else if (key == "graphics_api") {
       bit = 64;
       const auto api = parse_graphics_api(value);
@@ -117,7 +124,8 @@ inline std::string serialize_video_settings(const VideoSettings &settings) {
                      settings.blur == BlurMode::original ? "original" : "reduced";
   return std::string("version=1\nmode=") + mode +
          "\nfps=" + std::to_string(settings.fps) +
-         "\nvsync=" + (settings.vsync ? "1\n" : "0\n") + "blur=" + blur + "\nfog_percent=" + std::to_string(settings.fog_percent) + "\ngraphics_api=" + std::string(graphics_api_name(settings.graphics_api)) + "\n";
+         "\nvsync=" + (settings.vsync ? "1\n" : "0\n") + "blur=" + blur + "\nfog_percent=" + std::to_string(settings.fog_percent) + "\ngraphics_api=" + std::string(graphics_api_name(settings.graphics_api)) +
+         "\nweapon_shortcuts=" + (settings.weapon_shortcuts ? "1\n" : "0\n");
 }
 // Missing configuration uses the original rendering mode. Corrupt or unreadable
 // configuration is reported to the caller rather than silently changing modes.

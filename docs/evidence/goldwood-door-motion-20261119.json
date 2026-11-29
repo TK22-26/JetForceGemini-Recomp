@@ -1,0 +1,447 @@
+{
+  "revision": "NTSC-U",
+  "location": "Goldwood first-door approach, room 47 into room 48",
+  "capture": {
+    "gameplay_samples": 1953,
+    "frame_samples": 1953,
+    "matched_frame_by_stage_room_boot_vi": 1953,
+    "raw_snapshots": 302,
+    "decoded_values_match_raw": true,
+    "usb_errors": 0,
+    "missing_since_attach": 0,
+    "dropped_since_attach": 0
+  },
+  "rooms": {
+    "47": {
+      "samples": 1059,
+      "seconds": 53.05336586666667,
+      "updates_per_second": 19.942184302857576,
+      "retraces": {
+        "3": 1058
+      },
+      "median_graphics_segment_ms_per_update": 38.00192,
+      "median_last_dp_to_sync_return_ms": 9.626858666666667,
+      "median_dp_callbacks_per_update": 2.0,
+      "anomaly_first_last": [
+        1,
+        1
+      ]
+    },
+    "48": {
+      "samples": 894,
+      "seconds": 44.9129968,
+      "updates_per_second": 19.882886104807863,
+      "retraces": {
+        "4": 8,
+        "3": 885
+      },
+      "median_graphics_segment_ms_per_update": 39.165376,
+      "median_last_dp_to_sync_return_ms": 7.801824,
+      "median_dp_callbacks_per_update": 2,
+      "anomaly_first_last": [
+        1,
+        1
+      ]
+    }
+  },
+  "door_transition": {
+    "from": 47,
+    "to": 48,
+    "last_before_seq": 4809,
+    "first_after_seq": 4810,
+    "between_sync_returns_s": 1.3540507733333333,
+    "between_returns_vi": 81,
+    "first_observed_destination_xyz": [
+      0.0,
+      0.010000228881835938,
+      291.0
+    ]
+  },
+  "destination_position_count": 1,
+  "destination_stick_buttons": [
+    0
+  ],
+  "steady_movement": {
+    "actor": "Juno (asset 126)",
+    "stick_xy": [
+      -1,
+      75
+    ],
+    "buttons": 0,
+    "clock": "console CP0 Count at 46,875,000 Hz",
+    "distance": "Horizontal distance summed between adjacent frame-sync returns, interpolated at 1.5 seconds",
+    "console": {
+      "samples": 37,
+      "seconds": 1.805217749333309,
+      "returns_per_s": 19.942192576654687,
+      "xz_distance": 438.6657106886752,
+      "xz_speed": 242.99877998135142,
+      "mean_xz_step": 12.185158630240977,
+      "net_xz": 438.60643566072355,
+      "same_axis_first_1_5s": 364.4881854777022,
+      "start_xyz": [
+        254.5099334716797,
+        31.43349838256836,
+        -1187.924560546875
+      ],
+      "end_xyz": [
+        299.4028015136719,
+        14.58169174194336,
+        -751.6216430664062
+      ],
+      "vi_deltas": {
+        "3": 36
+      },
+      "min_step": 12.181273030766851,
+      "max_step": 12.187473337170278
+    },
+    "selection": "Align native horizontal position and heading by steering before the measured window. Compare the identical observed stick (-1,75), buttons released and active Juno gameplay for the first 1.5 seconds after the hold begins.",
+    "original": {
+      "samples": 55,
+      "seconds": 1.8052508998662233,
+      "returns_per_s": 29.91273955548319,
+      "xz_distance": 438.74879400875767,
+      "xz_speed": 243.0403408419687,
+      "mean_xz_step": 8.124977666828846,
+      "net_xz": 438.74879400870503,
+      "same_axis_first_1_5s": 364.48926848988225,
+      "start_xyz": [
+        251.1254119873047,
+        31.49143409729004,
+        -1187.7672119140625
+      ],
+      "end_xyz": [
+        295.4700012207031,
+        14.864505767822266,
+        -751.26513671875
+      ],
+      "vi_deltas": {
+        "2": 54
+      },
+      "min_step": 8.124857071174732,
+      "max_step": 8.124980058611186,
+      "peak_xz_offset_1_5s": 5.964718216461906,
+      "mean_xz_offset_1_5s": 5.321374022026468,
+      "peak_vertical_offset_1_5s": 0.5111746470107477,
+      "heading_degrees_towards_positive_x_from_positive_z": 5.800820097380505
+    },
+    "custom120": {
+      "samples": 55,
+      "seconds": 1.8056828000117093,
+      "returns_per_s": 29.90558474591984,
+      "xz_distance": 438.74879400875767,
+      "xz_speed": 242.9822081740561,
+      "mean_xz_step": 8.124977666828846,
+      "net_xz": 438.74879400870503,
+      "same_axis_first_1_5s": 364.6042449182087,
+      "start_xyz": [
+        251.1254119873047,
+        31.49143409729004,
+        -1187.7672119140625
+      ],
+      "end_xyz": [
+        295.4700012207031,
+        14.864505767822266,
+        -751.26513671875
+      ],
+      "vi_deltas": {
+        "2": 54
+      },
+      "min_step": 8.124857071174732,
+      "max_step": 8.124980058611186,
+      "peak_xz_offset_1_5s": 5.969410473809425,
+      "mean_xz_offset_1_5s": 5.322202109977637,
+      "peak_vertical_offset_1_5s": 0.5111755580696951,
+      "heading_degrees_towards_positive_x_from_positive_z": 5.8008201005314906
+    },
+    "pc_input_sha256": "f7fabda2ab74a0304e0d3cf504cd54925c8541d7c8f3fb6b6800ad87a099670c",
+    "native_runtime_build_sha256": "3a1a6859c6e2d470b7d245dc42a16a5878cedca0e68a3aee93f8098b12d3ef04",
+    "native_input_identical_between_modes": true,
+    "approach_controls": {
+      "lane-a": {
+        "start_xyz": [
+          391.8671875,
+          24.069108963012695,
+          -1247.21484375
+        ],
+        "peak_xz_offset_1_5s": 223.30867307440363,
+        "heading_degrees_towards_positive_x_from_positive_z": 17.752036071792652,
+        "same_axis_first_1_5s": 364.2869105140946
+      },
+      "lane-b": {
+        "start_xyz": [
+          341.66925048828125,
+          27.046894073486328,
+          -1215.8695068359375
+        ],
+        "peak_xz_offset_1_5s": 159.92266201501494,
+        "heading_degrees_towards_positive_x_from_positive_z": 16.794383995779306,
+        "same_axis_first_1_5s": 364.53091237517225
+      },
+      "lane-c": {
+        "start_xyz": [
+          251.62147521972656,
+          30.057233810424805,
+          -1206.5211181640625
+        ],
+        "peak_xz_offset_1_5s": 25.221721392191952,
+        "heading_degrees_towards_positive_x_from_positive_z": 8.726652905205517,
+        "same_axis_first_1_5s": 364.55883271060344
+      },
+      "lane-d": {
+        "start_xyz": [
+          257.7676696777344,
+          29.931270599365234,
+          -1207.0458984375
+        ],
+        "peak_xz_offset_1_5s": 24.36677200696531,
+        "heading_degrees_towards_positive_x_from_positive_z": 7.614693818012047,
+        "same_axis_first_1_5s": 364.5251652175718
+      },
+      "lane-final-0": {
+        "start_xyz": [
+          259.13177490234375,
+          31.186269760131836,
+          -1190.31201171875
+        ],
+        "peak_xz_offset_1_5s": 6.786304647389113,
+        "heading_degrees_towards_positive_x_from_positive_z": 6.2569801651979065,
+        "same_axis_first_1_5s": 364.58416931213037
+      },
+      "lane-final-120": {
+        "start_xyz": [
+          251.1254119873047,
+          31.49143409729004,
+          -1187.7672119140625
+        ],
+        "peak_xz_offset_1_5s": 5.969410473809425,
+        "heading_degrees_towards_positive_x_from_positive_z": 5.8008201005314906,
+        "same_axis_first_1_5s": 364.6042449182087
+      },
+      "lane-final-refined": {
+        "start_xyz": [
+          251.1254119873047,
+          31.49143409729004,
+          -1187.7672119140625
+        ],
+        "peak_xz_offset_1_5s": 5.964718216461906,
+        "heading_degrees_towards_positive_x_from_positive_z": 5.800820097380505,
+        "same_axis_first_1_5s": 364.48926848988225
+      },
+      "lane-pilot": {
+        "start_xyz": [
+          82.46497344970703,
+          32.866905212402344,
+          -1176.8883056640625
+        ],
+        "peak_xz_offset_1_5s": 195.94762532692002,
+        "heading_degrees_towards_positive_x_from_positive_z": 2.285296425958717,
+        "same_axis_first_1_5s": 364.5649735027641
+      },
+      "lane-straight": {
+        "start_xyz": [
+          47.0,
+          32.57360076904297,
+          -1175.956787109375
+        ],
+        "peak_xz_offset_1_5s": 245.9431087437965,
+        "heading_degrees_towards_positive_x_from_positive_z": 0.0,
+        "same_axis_first_1_5s": 364.7795815942569
+      }
+    },
+    "observed_guest_video_delta": {
+      "N64": {
+        "video_delta_distribution": {
+          "3": 37
+        },
+        "frame_sync_return_distribution": {
+          "3": 37
+        }
+      },
+      "Original": {
+        "video_delta_distribution": {
+          "2": 55
+        }
+      },
+      "120 FPS": {
+        "video_delta_distribution": {
+          "2": 55
+        }
+      }
+    }
+  },
+  "scope": "Player and scheduler observation. The recorder captures no drone positions or identities.",
+  "full_input_replay": {
+    "procedure": "The physical stick and buttons were resampled by Count elapsed time for the native controller polls. Replays use normal Play from a room-47 checkpoint.",
+    "limitation": "The PC movement began about 248 horizontal units from the observed N64 start. The paths diverged and both PC runs stayed in room 47. These full-route distances cannot estimate an intrinsic speed ratio.",
+    "original": {
+      "observed_rooms": [
+        47
+      ],
+      "horizontal_start_offset": 248.1209548119081,
+      "same_axes_1_5s_path": 42.186235136266845
+    },
+    "custom120": {
+      "observed_rooms": [
+        47
+      ],
+      "horizontal_start_offset": 248.1209548119081,
+      "same_axes_1_5s_path": 42.23048892728023
+    }
+  },
+  "scheduler_timing": {
+    "47": {
+      "same_room_intervals": 1058,
+      "with_observed_dp_within_interval": 1058,
+      "median_return_to_final_dp_handler_ms": 40.67333333333333,
+      "median_final_dp_handler_to_return_ms": 9.626933333333334,
+      "median_interval_ms": 50.14388266666667
+    },
+    "48": {
+      "same_room_intervals": 893,
+      "with_observed_dp_within_interval": 893,
+      "median_return_to_final_dp_handler_ms": 42.273344,
+      "median_final_dp_handler_to_return_ms": 7.801365333333333,
+      "median_interval_ms": 50.286144
+    }
+  },
+  "paired_scheduler": {
+    "physical": {
+      "47": {
+        "intervals": 36,
+        "elapsed_seconds": 1.8052177493333335,
+        "updates_per_second": 19.94219257665442,
+        "with_dp_callback": 36,
+        "callbacks_per_interval": {
+          "2": 36
+        },
+        "median_interval_ms": 50.14509866666667,
+        "median_previous_return_to_final_dp_ms": 42.16004266666667,
+        "median_final_dp_to_return_ms": 7.940042666666667
+      },
+      "48": {
+        "intervals": 893,
+        "elapsed_seconds": 44.9129968,
+        "updates_per_second": 19.882886104807863,
+        "with_dp_callback": 893,
+        "callbacks_per_interval": {
+          "2": 893
+        },
+        "median_interval_ms": 50.286144,
+        "median_previous_return_to_final_dp_ms": 42.273344,
+        "median_final_dp_to_return_ms": 7.801365333333333
+      }
+    },
+    "native": {
+      "destination-48": {
+        "measured": {
+          "intervals": 0,
+          "elapsed_seconds": 0.0,
+          "updates_per_second": null,
+          "with_dp_callback": 0,
+          "callbacks_per_interval": {},
+          "median_interval_ms": null,
+          "median_previous_return_to_final_dp_ms": null,
+          "median_final_dp_to_return_ms": null
+        },
+        "rooms": [
+          47
+        ],
+        "final_xyz": [
+          47.0,
+          0.010000228881835938,
+          -1962.0
+        ]
+      },
+      "destination-entrance": {
+        "measured": {
+          "intervals": 1202,
+          "elapsed_seconds": 40.1841139,
+          "updates_per_second": 29.912318161132827,
+          "with_dp_callback": 1202,
+          "callbacks_per_interval": {
+            "2": 1202
+          },
+          "median_interval_ms": 33.42635,
+          "median_previous_return_to_final_dp_ms": 8.23465,
+          "median_final_dp_to_return_ms": 25.097299999999997
+        },
+        "rooms": [
+          48
+        ],
+        "final_xyz": [
+          0.0,
+          0.010000228881835938,
+          291.0
+        ]
+      },
+      "lane-final-0": {
+        "measured": {
+          "intervals": 54,
+          "elapsed_seconds": 1.8050111999999998,
+          "updates_per_second": 29.91671187414239,
+          "with_dp_callback": 54,
+          "callbacks_per_interval": {
+            "2": 54
+          },
+          "median_interval_ms": 33.425399999999996,
+          "median_previous_return_to_final_dp_ms": 17.921349999999997,
+          "median_final_dp_to_return_ms": 15.475449999999999
+        },
+        "rooms": [
+          47
+        ],
+        "final_xyz": [
+          315.09698486328125,
+          16.80352783203125,
+          -679.4955444335938
+        ]
+      },
+      "lane-final-120": {
+        "measured": {
+          "intervals": 54,
+          "elapsed_seconds": 1.8056828,
+          "updates_per_second": 29.905584746113767,
+          "with_dp_callback": 54,
+          "callbacks_per_interval": {
+            "2": 54
+          },
+          "median_interval_ms": 33.46645,
+          "median_previous_return_to_final_dp_ms": 16.1189,
+          "median_final_dp_to_return_ms": 17.08695
+        },
+        "rooms": [
+          47
+        ],
+        "final_xyz": [
+          303.07122802734375,
+          17.757755279541016,
+          -676.4420166015625
+        ]
+      },
+      "lane-final-refined": {
+        "measured": {
+          "intervals": 54,
+          "elapsed_seconds": 1.8052509,
+          "updates_per_second": 29.91273955326653,
+          "with_dp_callback": 54,
+          "callbacks_per_interval": {
+            "2": 54
+          },
+          "median_interval_ms": 33.42305,
+          "median_previous_return_to_final_dp_ms": 17.960700000000003,
+          "median_final_dp_to_return_ms": 15.39025
+        },
+        "rooms": [
+          47
+        ],
+        "final_xyz": [
+          303.07122802734375,
+          17.757755279541016,
+          -676.4420166015625
+        ]
+      }
+    }
+  },
+  "room48_native_match": true
+}

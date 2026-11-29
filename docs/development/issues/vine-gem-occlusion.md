@@ -2,6 +2,8 @@
 
 Status: candidate verified in renderer tests and captured-frame GPU comparisons; awaiting owner batch review. Owner reported October 27, 2026. Unreleased Enhanced Shadows preview v26 at 120 FPS.
 
+The November 27 local candidate includes this correction in the default-on **Fix native N64 bugs** setting. Off skips collection of eligible level geometry and the extra depth draw for opaque texels. The recorded foreground-gem and partially transparent-edge comparisons below still describe the intended limits.
+
 ## Symptom and reproduction
 
 In a forest room, purple gems remain visible through apparently opaque brown/green portions of a hanging vine cutout texture. Owner provided two screenshots and closed the captured game with the vine visible. The same session's shadows are visually approved; this is a separate material/depth question.

@@ -5,7 +5,9 @@ from scripts.regional.json_contract import loads
 OPERATIONS=("overlay.collision.accessor","native.collision_split","native.collision_line",
  "overlay.shadows.filter","sdk.osWritebackDCacheAll","native.exception_entry",
  "native.sp_status_set","native.sp_pc_set","native.sp_dma","native.sp_busy",
- "native.sp_status_get","os.scheduler_park","sdk.__osDispatchThread","game.Arctanf","game.mathDiffAngle","game.Sinf","game.Cosf")
+ "native.sp_status_get","os.scheduler_park","sdk.__osDispatchThread","game.Arctanf","game.mathDiffAngle","game.Sinf","game.Cosf",
+ "sdk.bzero","game.inflateCodes","game.inflateBuildTable","game.inflateStored",
+ "game.inflateFixed","game.inflateDynamic","game.inflateBlock","game.rzipUncompress")
 def digest(raw):return hashlib.sha256(raw).hexdigest()
 def create(root,authoritative,support,descriptor,bindings):
  sections={s['id']:s for s in descriptor['model']['sections']}

@@ -63,5 +63,13 @@ function(jfg_fractional_cadence_present)
     jfg_video_replace([=[(targetRate > 0) && (targetRate > viOriginalRate)]=]
         [=[(jfgSequenceInterval ? jfgSequenceInterval.below_rate(targetRate) :
                     jfg::PresentationInterval{1U, viOriginalRate}.below_rate(targetRate))]=])
+    jfg_video_replace([=[                presentTimestamp = Timer::current();]=]
+        [=[                const auto actual = Timer::current();
+                const bool paced = !present.paused && !jfg::presentation_unlimited() &&
+                    (jfgSequenceInterval ? jfgSequenceInterval.below_rate(targetRate) :
+                     jfg::PresentationInterval{1U, viOriginalRate}.below_rate(targetRate));
+                if (!jfgEditRefresh)
+                    presentTimestamp = paced ? jfg::presentation_slot_anchor(presentTimestamp, actual,
+                    std::chrono::duration_cast<Timestamp::duration>(std::chrono::nanoseconds(1000000000 / targetRate))) : actual;]=])
     set(contents "${contents}" PARENT_SCOPE)
 endfunction()

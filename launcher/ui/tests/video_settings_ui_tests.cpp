@@ -31,7 +31,7 @@ static void pointer(const char *id) {
     if(card=="video-card-mode"||card=="video-card-size"||card=="video-card-pause")tab="video-tab-display";
     else if(card=="video-card-api"||card=="video-card-vsync"||card=="video-card-blur")tab="video-tab-rendering";
     else if(card=="video-card-fps"||card=="video-card-cap")tab="video-tab-framerate";
-    else if(card=="video-card-fog"||card=="video-card-lod"||card=="video-card-shadows")tab="video-tab-enhance";
+    else if(card=="video-card-fog"||card=="video-card-lod"||card=="video-card-shadows"||card=="video-card-shortcuts")tab="video-tab-enhance";
     if(tab&&!parent->IsVisible(true)){click(tab);break;}
   }
   e->ScrollIntoView();
@@ -141,7 +141,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
       };
     };
     init();
-    RECT frame{0, 0, 720, 600};
+    RECT frame{0, 0, 800, 600};
     AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0,
                              GetDpiForWindow(window));
     SetWindowPos(window, nullptr, 40, 40, frame.right - frame.left,
@@ -152,6 +152,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     settle();
     auto &ui = *surface->video;
     demand(element("video-card-mode")->IsVisible(true)&&!element("video-card-fog")->IsVisible(true),"Display is initial tab");
+    {
+      auto* fullscreen = element("video-fullscreen");
+      const auto center = fullscreen->GetAbsoluteOffset(Rml::BoxArea::Border) +
+          Rml::Vector2f(fullscreen->GetClientWidth() / 2, fullscreen->GetClientHeight() / 2);
+      const LPARAM pos = MAKELPARAM(static_cast<int>(center.x), static_cast<int>(center.y));
+      FrontendUiMessage(WM_LBUTTONDOWN, MK_LBUTTON, pos);
+      surface->context->ProcessMouseLeave();
+      FrontendUiMessage(WM_LBUTTONUP, 0, pos);
+      settle();
+      demand(ui.draft.fullscreen, "release at the same button survives an intervening mouse leave");
+      pointer("video-windowed");
+    }
     pointer("video-tab-enhance");
     demand(element("video-card-fog")->IsVisible(true)&&!element("video-card-mode")->IsVisible(true),"Enhancements switches the page");
     auto fog=[&](float v){Rml::Dictionary event;event["value"]=v;element("video-fog")->DispatchEvent("change",event);settle();};
@@ -169,14 +181,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     {
       std::ofstream coordinates(home / "controls.tsv");
-      Rml::ElementList buttons;
-      surface->ui.doc->QuerySelectorAll(buttons, "button, input, select");
-      for (auto *e : buttons) {
-        const auto point =
-            e->GetAbsoluteOffset(Rml::BoxArea::Border) +
-            Rml::Vector2f(e->GetClientWidth() / 2, e->GetClientHeight() / 2);
-        coordinates << e->GetId() << '\t' << point.x << '\t' << point.y << '\n';
+      // The separate-process integration test clicks the same visible controls
+      // after selecting their tab. Hidden cards have no usable coordinates.
+      for (auto tab : {"video-tab-display", "video-tab-rendering", "video-tab-framerate"}) {
+        pointer(tab);
+        Rml::ElementList buttons;
+        surface->ui.doc->QuerySelectorAll(buttons, "button, input, select");
+        for (auto* e : buttons) {
+          if (!e->IsVisible(true)) continue;
+          const auto point = e->GetAbsoluteOffset(Rml::BoxArea::Border) +
+              Rml::Vector2f(e->GetClientWidth() / 2, e->GetClientHeight() / 2);
+          coordinates << e->GetId() << '\t' << point.x << '\t' << point.y << '\n';
+        }
       }
+      pointer("video-tab-display");
     }
 
     demand(!element("video-restart")->IsVisible(true),
@@ -197,6 +215,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     demand(!ui.dirty(), "return to initial Reduced clears dirty state");
     jfg::frontend::VideoRequest request;
     demand(jfg::frontend::valid_video_request(request), "default blur protocol valid");
+    request.weapon_shortcuts = 2;
+    demand(!jfg::frontend::valid_video_request(request), "reject invalid shortcut HUD preference");
+    request.weapon_shortcuts = 1;
     request.shadows = 2;
     demand(!jfg::frontend::valid_video_request(request), "invalid shadow mode accepted");
     request.shadows = 0;
@@ -206,7 +227,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     demand(!jfg::frontend::valid_video_request(request), "reject pre-LOD protocol");
     request.version = 6;
     demand(!jfg::frontend::valid_video_request(request), "reject pre-API protocol");
-    request.version = 7; request.graphics_api = 3;
+    request.version = 8; request.graphics_api = 3;
     demand(!jfg::frontend::valid_video_request(request), "reject invalid API protocol");
     request.graphics_api = 0;
     request.blur = 3;
@@ -223,6 +244,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     pointer("video-apply");
     accepted();
     ui.running = true;
+    pointer("video-shortcuts-off");
+    demand(!ui.draft.rendering.weapon_shortcuts && ui.dirty(),"controller HUD toggle edits the draft");
+    pointer("video-shortcuts-on");
+    demand(ui.draft.rendering.weapon_shortcuts,"controller HUD can be enabled");
     pointer("video-lod-high");
     demand(ui.activeTab==3 && element("video-dirty-enhance")->IsVisible(true) &&
            !element("video-dirty-rendering")->IsVisible(true),
@@ -287,8 +312,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     };
     chooseApi(jfg::GraphicsApi::vulkan);
     demand(ui.draft.rendering.graphics_api == jfg::GraphicsApi::vulkan && ui.dirty() &&
-           element("video-dirty-rendering")->IsVisible(true) && element("video-restart")->IsVisible(true),
-           "API draft is a Rendering change requiring game restart");
+           element("video-dirty-rendering")->IsVisible(true) && !element("video-restart")->IsVisible(true),
+           "API draft stays pending until Apply");
     pointer("video-cancel");
     demand(PeekMessageW(&close,window,WM_CLOSE,WM_CLOSE,PM_REMOVE)!=0 &&
            jfg::load_video_settings(profile/"video.ini")->graphics_api == jfg::GraphicsApi::automatic,
@@ -297,8 +322,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     demand(!ui.apply() && jfg::load_video_settings(profile/"video.ini")->graphics_api == jfg::GraphicsApi::automatic,
            "failed API save preserves settings");
     ui.save = goodSave; pointer("video-apply"); accepted();
-    demand(ui.pendingRestart && jfg::load_video_settings(profile/"video.ini")->graphics_api == jfg::GraphicsApi::vulkan,
-           "API Apply persists without changing an active renderer");
+    demand(!ui.pendingRestart && jfg::load_video_settings(profile/"video.ini")->graphics_api == jfg::GraphicsApi::vulkan,
+           "API Apply submits the choice without a restart notice");
     capture("rendering-api.tga");
     jfg_video::Ui reopened; reopened.init(window,surface->ui.doc,profile);
     demand(reopened.draft.rendering.graphics_api == jfg::GraphicsApi::vulkan,"reopen loads selected API");
@@ -362,7 +387,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
            "Unlimited hides cap controls");
     pointer("video-apply");
     accepted();
-    demand(ui.pendingRestart, "saved rendering needs next game session");
+    demand(!ui.pendingRestart, "live renderer accepts mode changes in this session");
     demand(jfg::load_video_settings(profile / "video.ini")->blur == jfg::BlurMode::off, "Off persists");
     capture("unlimited.tga");
     pointer("video-original");

@@ -6,6 +6,10 @@
 - Build: v1.4.0 candidate ea9845e, Custom 120 FPS, VSync on, Reduced blur,
   fog 100%; normal launcher, diagnostics and FPS logging/overlay off.
 
+The November 27 local candidate adds the helper draw correction to **Fix native N64 bugs**. Turning it Off allows the yellow camera helper to appear again. The camera-cut correction continues in both modes.
+
+Two November 27 US Play sessions reached the same shot in scene 255. The camera model and its cached triangle packets were present in RAM in both settings. With Off, the two live task buffers contained four calls to its display list at 0x2b17a0. With On they contained none. This verifies the draw toggle while the game keeps the camera actors and their model alive. Private evidence is in the chief-qualified captures under original-bugs-and-anubis39-20261127.
+
 ## Symptoms and reproduction
 
 During the Tawfret tribal chief sequence, a small yellow square with a dark

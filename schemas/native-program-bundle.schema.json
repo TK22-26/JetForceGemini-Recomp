@@ -184,6 +184,8 @@
               "SDL2.dll",
               "dxcompiler.dll",
               "dxil.dll",
+              "jfg-support-capture.exe",
+              "jfg-wer-capture.dll",
               "concrt140.dll",
               "msvcp140.dll",
               "msvcp140_1.dll",

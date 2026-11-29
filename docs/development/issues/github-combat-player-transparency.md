@@ -1,8 +1,24 @@
 # GH-052: [Playtest] With Modern Controls the character turns transparent during combat
 
-Status: resolved locally; owner approved the 180-unit non-transparent Modern Aim build after the preview launch repair. Regional/device coverage was not specified; unreleased.
+Status: owner-approved Combat transparency option and 180-unit Modern Aim framing released in v1.5.0. Approved reply posted and GitHub issue closed November 9, with reopening offered if still troublesome. Regional/device coverage was not specified.
 
 Source: [[Playtest] With Modern Controls the character turns transparent during combat](https://github.com/TK22-26/JetForceGemini-Recomp/issues/52). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
+
+## Current resolution
+
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0)
+includes **Modern Controls > Advanced > Combat transparency**. Turning it Off
+suppresses ordinary combat fading and uses the owner-approved 180-unit minimum
+ground-Aim request before native collision and easing. Native collision and
+very-close-camera fading remain active; sniper optics retain their existing path.
+
+On November 9 the owner approved the public reply and closure. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/52#issuecomment-6734857565)
+explains the option, adjusted aiming-camera distance and retained close-camera
+fade. GitHub closure was verified; the reporter was invited to comment if still
+troublesome, and the owner will reopen it. Prior owner acceptance retains its
+scope; no additional region, device or route verification is inferred. Earlier
+local, unreleased and pending-approval entries below retain their historical context.
 
 ## Reported symptoms and reproduction
 

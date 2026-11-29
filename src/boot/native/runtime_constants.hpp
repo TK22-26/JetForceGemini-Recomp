@@ -12,6 +12,14 @@ inline constexpr std::size_t kCartUncachedAliasOffset = 0x30000000U;
 inline constexpr std::size_t kGuestAddressSpan = 0x8A000000U;
 inline constexpr std::size_t kMmioPageSize = 0x1000U;
 inline constexpr std::size_t kWindowsAllocationGranularity = 0x10000U;
+// Generated MEM_* arithmetic reaches base-32 KiB through base+4 GiB+32 KiB:
+// sign-extended KSEG0 plus a negative displacement, up to the top of KUSEG
+// plus a positive one. Reserve all of it as no-access so a wild guest pointer
+// faults instead of touching unrelated host memory (AUDIT-20261124 C6).
+inline constexpr std::size_t kGuestReservationBelow = kWindowsAllocationGranularity;
+inline constexpr std::size_t kGuestReservationSpan =
+    std::size_t{0x100000000ULL} + kWindowsAllocationGranularity;
+static_assert(kGuestReservationSpan >= kGuestAddressSpan);
 inline constexpr std::array<std::size_t, 12U> kMmioHostOffsets = {
     0x24040000U, 0x24100000U, 0x24300000U, 0x24400000U,
     0x24500000U, 0x24600000U, 0x24700000U, 0x24800000U,

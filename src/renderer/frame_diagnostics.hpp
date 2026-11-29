@@ -1,5 +1,6 @@
 #pragma once
 #include "jfg/renderer/frame_diagnostics_state.hpp"
+#include "jfg/renderer/interpolation_bridge.hpp"
 #include "common/rt64_plume.h"
 #include "render/rt64_descriptor_sets.h"
 #include "render/rt64_shader_library.h"
@@ -24,7 +25,12 @@ namespace jfg {
 // thread on disk I/O. One producer, one writer, bounded queue and rotated files.
 #if defined(_WIN32)
 class FrameDiagnostics : public FramePresentationObserver {
-    struct Sample { std::uint64_t us, frame, interval, scenes, age, vi, dropped; };
+    struct Sample {
+        std::uint64_t us, frame, interval, scenes, age, vi, dropped;
+        PresentationOutputSample output;
+        unsigned target;
+        bool vsync;
+    };
     static constexpr std::size_t capacity = 8192;
     std::array<Sample, capacity> queue{};
     std::atomic<std::size_t> head{0}, tail{0};
@@ -38,7 +44,7 @@ class FrameDiagnostics : public FramePresentationObserver {
     std::uint64_t start = 0, last = 0, frame = 0, dropped = 0;
     std::uint64_t window_start = 0, window_frames = 0, window_scenes = 0, max_us = 0;
     double fps = 0, scene_fps = 0, ms = 0, maximum_ms = 0;
-    bool generated_output = false;
+    std::atomic<bool> generated_output{false};
     static constexpr unsigned panel_width = 168, panel_height = 53, row_pitch = 768;
     std::unique_ptr<RenderTexture> panel_texture;
     std::unique_ptr<RenderBuffer> panel_upload;
@@ -71,6 +77,8 @@ class FrameDiagnostics : public FramePresentationObserver {
             std::ofstream file;
             std::size_t bytes = 0, segment = 0;
             std::uint64_t flushed = frame_clock_us();
+            unsigned last_target = 0;
+            bool last_vsync = false, have_policy = false;
             while (!stopping.load(std::memory_order_acquire) ||
                    tail.load(std::memory_order_relaxed) != head.load(std::memory_order_acquire)) {
                 auto read = tail.load(std::memory_order_relaxed);
@@ -84,19 +92,30 @@ class FrameDiagnostics : public FramePresentationObserver {
                         std::filesystem::create_directories(directory);
                         file.open(directory/(stem+"-"+std::to_string(segment%4)+".csv"),std::ios::binary|std::ios::trunc);
                         if (!file) { failed.store(true); return; }
-                        file << "# JFG frame diagnostics schema 2; successful present-return intervals, not monitor scanout\n"
+                        file << "# JFG frame diagnostics schema 3; successful present-return intervals, not monitor scanout\n"
                              << "# SCENES counts distinct screen-scene VI ticks; extra passes share one tick; excludes 64x64 shadows\n"
+                             << "# output_vi identifies the displayed scene; output_phase is zero based; zero output_count means unavailable\n"
                              << "# " << settings << "\n"
                              << "# Four rotating 16 MiB segments; queue overflow counted, never blocks rendering\n"
-                             << "elapsed_us,render_frame,interval_us,scene_frames,scene_age_us,vi,queue_dropped\n";
+                             << "elapsed_us,render_frame,interval_us,scene_frames,scene_age_us,vi,queue_dropped,output_vi,output_phase,output_count\n";
                         bytes=512;
+                        have_policy = false;
+                    }
+                    if (!have_policy || last_target != sample.target || last_vsync != sample.vsync) {
+                        file << "# present_policy frame=" << sample.frame << " target=" << sample.target
+                             << " vsync=" << unsigned(sample.vsync) << '\n';
+                        last_target = sample.target;
+                        last_vsync = sample.vsync;
+                        have_policy = true;
+                        bytes += 64;
                     }
                     char line[256]{};
-                    const int count=std::snprintf(line,sizeof(line),"%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
+                    const int count=std::snprintf(line,sizeof(line),"%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%u,%u\n",
                         static_cast<unsigned long long>(sample.us),static_cast<unsigned long long>(sample.frame),
                         static_cast<unsigned long long>(sample.interval),static_cast<unsigned long long>(sample.scenes),
                         static_cast<unsigned long long>(sample.age),static_cast<unsigned long long>(sample.vi),
-                        static_cast<unsigned long long>(sample.dropped));
+                        static_cast<unsigned long long>(sample.dropped), static_cast<unsigned long long>(sample.output.tick),
+                        sample.output.frame, sample.output.count);
                     if (count>0 && count<static_cast<int>(sizeof(line))) { file.write(line,count); bytes+=static_cast<std::size_t>(count); }
                     if (!file) { failed.store(true); return; }
                 }
@@ -124,6 +143,7 @@ public:
         stopping.store(true,std::memory_order_release);
         if(writer.joinable()) writer.join();
     }
+    void set_interpolated(bool value) noexcept { generated_output.store(value); }
     void initialize(void* native_window, unsigned cap, bool unlimited, bool vsync) {
         window=static_cast<HWND>(native_window);
         generated_output=cap!=0 || unlimited;
@@ -136,7 +156,10 @@ public:
         while(std::getline(preferences,line)) { if(!line.empty() && line.back()=='\r')line.pop_back(); if(line=="enabled=1")enabled=true; if(line=="overlay=0")overlay=false; }
         SYSTEMTIME utc{};GetSystemTime(&utc);char name[96]{};
         std::snprintf(name,sizeof(name),"frames-%04u%02u%02u-%02u%02u%02u-%lu",static_cast<unsigned>(utc.wYear),static_cast<unsigned>(utc.wMonth),static_cast<unsigned>(utc.wDay),static_cast<unsigned>(utc.wHour),static_cast<unsigned>(utc.wMinute),static_cast<unsigned>(utc.wSecond),GetCurrentProcessId());
-        stem=name;settings="mode="+std::string(unlimited?"unlimited":cap?"custom":"original")+" target="+std::to_string(cap)+" vsync="+(vsync?"1":"0");
+        static std::atomic<unsigned> session{};
+        const auto index = session.fetch_add(1);
+        stem = index ? std::string(name) + "-" + std::to_string(index) : name;
+        settings="mode="+std::string(unlimited?"unlimited":cap?"custom":"original")+" target="+std::to_string(cap)+" vsync="+(vsync?"1":"0");
         settings += std::string(" overlay=")+(overlay?"1":"0")+" overlay_renderer=cached-texture";
         start=frame_clock_us();
         auto& state=frame_diagnostic_state();state.scenes=0;state.scene_time=0;state.vi=0;
@@ -150,7 +173,7 @@ public:
     }
     // Sample after the frame limiter and successful swapchain submission.
     // Render-hook work can happen early or late within a paced interval.
-    void presented(std::uint64_t now) noexcept override {
+    void presented(std::uint64_t now, unsigned target, bool vsync) noexcept override {
         if(!accepting.load()) return;
         producing.fetch_add(1U);
         struct ProducerGuard {
@@ -172,7 +195,7 @@ public:
         }
         const auto write=head.load(std::memory_order_relaxed),next=(write+1)%capacity;
         if(next!=tail.load(std::memory_order_acquire)){
-            queue[write]={now-start,frame,interval,scenes,scene_time && now>=scene_time?now-scene_time:0,state.vi.load(std::memory_order_relaxed),dropped};
+            queue[write]={now-start,frame,interval,scenes,scene_time && now>=scene_time?now-scene_time:0,state.vi.load(std::memory_order_relaxed),dropped,current_capture_output(),target,vsync};
             head.store(next,std::memory_order_release);
         }else ++dropped;
     }
@@ -241,6 +264,7 @@ public:
 #else
 class FrameDiagnostics {
 public:
+    void set_interpolated(bool) noexcept {}
     void initialize(void*, unsigned, bool, bool) {}
     void release_graphics() noexcept {}
     void draw(RenderCommandList*, unsigned, unsigned, RenderDevice*, const RT64::ShaderLibrary*) {}

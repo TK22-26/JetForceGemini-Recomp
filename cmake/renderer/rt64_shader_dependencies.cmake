@@ -36,3 +36,7 @@ function(jfg_rt64_shader_dependencies)
     endforeach()
 endfunction()
 cmake_language(DEFER CALL jfg_rt64_shader_dependencies)
+
+if(WIN32 AND jfg_rt64_specialize_dxil)
+    include("${CMAKE_CURRENT_LIST_DIR}/rt64_dxil_programs.cmake")
+endif()

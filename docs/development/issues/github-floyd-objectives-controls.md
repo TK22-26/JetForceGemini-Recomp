@@ -1,6 +1,6 @@
 # GH-049: [Playtest] With Modern Controls can't view objectives during Floyd Challanges
 
-Status: fixed in develop; owner confirmed 2026-11-08; component and actual native handler verified; unreleased.
+Status: owner-approved fix released in v1.5.0; component and actual native handler verified; approved reply posted and GitHub issue closed on 2026-11-09, with reopening offered if still broken.
 
 Source: [[Playtest] With Modern Controls can't view objectives during Floyd Challanges](https://github.com/TK22-26/JetForceGemini-Recomp/issues/49). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
 
@@ -15,8 +15,17 @@ existing suppression behavior.
 This accepts the fix and removes #49 from the current manual-test queue. The
 confirmation does not specify region, platform or individual bindings, so no
 additional device/region coverage is inferred. Earlier component/native checks
-and intermediate failures below retain their recorded scope. Release delivery
-and any GitHub issue disposition are separate from this acceptance.
+and intermediate failures below retain their recorded scope.
+
+The fix is released in
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0).
+On November 9 the owner approved the public reply and closure. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/49#issuecomment-6734789947)
+explains that configured Fire (RT or left click by default) cycles the paused
+objective pages with Modern controls. GitHub closure was verified; the reporter
+was invited to comment if it still fails, and the owner will reopen it. No new
+gameplay or reporter verification is inferred from this administrative update.
+Earlier unreleased and pending-approval entries below retain their historical context.
 
 ## Reported symptoms and reproduction
 

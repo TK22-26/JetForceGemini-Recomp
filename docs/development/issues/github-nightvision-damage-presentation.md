@@ -1,8 +1,25 @@
 # GH-051: [Playtest] Lupus' Nightvision in Mizar's Palace is pixelated
 
-Status: fixed locally; owner manually tested and approved USA, PAL and JP on November 8, 2026; unreleased.
+Status: fix released in v1.5.0; owner manually tested and approved USA, PAL and JP on November 8, 2026. Approved reply posted and GitHub issue closed November 9, with reopening offered if either effect still looks wrong.
 
 Source: [[Playtest] Lupus' Nightvision in Mizar's Palace is pixelated](https://github.com/TK22-26/JetForceGemini-Recomp/issues/51). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
+
+## Current resolution
+
+The exact-material GPU framebuffer remedy is released in
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0).
+Night vision and the red damage effect use the interpolated high-resolution
+scene while CPU shadow masks and unrelated texture paths retain their ownership.
+On November 9 the owner approved the public reply and closure. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/51#issuecomment-6734833822)
+records the corrected resolution and motion, with owner testing on USA, PAL and
+JP. GitHub closure was verified; the reporter was invited to comment if either
+effect still looks wrong, and the owner will reopen it.
+
+Prior owner acceptance and resolution, temporal and ownership checks retain their
+recorded scope. No new gameplay verification occurred during this administrative
+update. Earlier local, unreleased and pending-approval entries below describe
+their historical checkpoints.
 
 ## Reported symptoms and reproduction
 

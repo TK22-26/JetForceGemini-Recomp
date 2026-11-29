@@ -1,4 +1,5 @@
 #include "renderer_game_fixture.hpp"
+#include "jfg/renderer/hidden_ship_thrusters.hpp"
 #include "jfg/renderer/keyboard_presentation.hpp"
 #include "jfg/renderer/enhanced_shadow_footprint.hpp"
 #include "jfg/renderer/tracer_presentation.hpp"
@@ -25,6 +26,30 @@ static void require(bool v,const std::source_location location=std::source_locat
   }
 }
 int main() {
+  {
+    // A HUD transform can share the sight matrix. Only the target display
+    // list's four triangle records and its twelve DKR vertices own the sight.
+    std::vector<std::uint8_t> bytes(0x4000);
+    jfg::PresentationIdentityTracker tracker{jfg::test::renderer_layout};
+    constexpr unsigned matrix=0x80001000U,vertices=0xD011C0U,triangles=vertices+120U;
+    const auto resolve=[](unsigned address){return address-0xD00000U;};
+    tracker.aim_sight(bytes,matrix,vertices,triangles,3,7,100);
+    const auto scene=tracker.capture(bytes,102,resolve);
+    require(scene.aim_sights.size()==1U);
+    const auto& sight=scene.aim_sights.front();
+    require(sight.player==3 && sight.weapon==7 && sight.matrix==0x1000U);
+    for (unsigned corner=0;corner<12;++corner)
+      require(sight.owns_corner(0x11C0U+10U*corner,0x1238U+16U*(corner/3U)+4U*(1U+corner%3U)));
+    require(!sight.owns_corner(0x11C1U,0x123CU));
+    require(!sight.owns_corner(0x1238U,0x123CU));
+    require(!sight.owns_corner(0x11C0U,0x1238U));
+    require(!sight.owns_corner(0x11C0U,0x127CU));
+    require(tracker.capture(bytes,102,[](unsigned a){return a;}).aim_sights.empty());
+    bytes[0x1000]=1;
+    require(tracker.capture(bytes,103,resolve).aim_sights.empty());
+    bytes[0x1000]=0;
+    require(tracker.capture(bytes,107,resolve).aim_sights.empty());
+  }
 
   {
     // Synthetic two-pose mesh wider than its legacy mask. A metadata batch has
@@ -321,7 +346,7 @@ int main() {
     require(!jfg::camera_precision_call(jfg::test::renderer_layout,true,0x80049C30,0x8004A1B4,0x800FA638,0x800FAF78));
     require(!jfg::camera_precision_call(jfg::test::renderer_layout,true,0x80049C34,0x8004A1B4,0x80100000,0x800FAF78));
     require(!jfg::camera_precision_call(jfg::test::renderer_layout,true,0x80049C34,0x8004A1B4,0x800FA638,0x800FAAB0));
-    // Original mode never admits either camera matrix path.
+    // Disabling native bug fixes bypasses either camera matrix path.
     require(!jfg::camera_precision_call(jfg::test::renderer_layout,false,0x80049C34,0x8004A1B4,0x800FA638,0x800FAF78));
     require(!jfg::camera_precision_call(jfg::test::renderer_layout,false,0x80049C30,0x80049F4C,0x800FA638,0x800F2A08));
     // Model/world matrices and unrelated return addresses remain native.
@@ -394,6 +419,28 @@ int main() {
     }
   }
   // A path start exposes the camera controller exactly like an animated prop.
+  // Two departure actors can coexist. Only the hidden owner's callback
+  // sees an empty cone list, and the original list survives the draw.
+  {
+    const auto& layout = jfg::test::renderer_layout;
+    std::vector<std::uint8_t> bytes(0x1000);
+    std::array<std::uint8_t, 0x50> code{};
+    const auto put = [&](unsigned at, unsigned word) {
+      for (unsigned i=0;i<4;i++) code[at+i] = static_cast<std::uint8_t>(word >> (24-8*i));
+    };
+    put(0,0x27BDFE88); put(0x30,0x80CF003A); put(0x34,0x8CCE006C);
+    put(0x44,0x8CD00068); put(0x4C,0x00C0B025);
+    constexpr unsigned actor=0x80000100, list=0x80000300, cone=0x80000500;
+    const auto store = [&](unsigned at,unsigned word) {std::memcpy(bytes.data()+(at&0xffff),&word,4);};
+    store(actor+layout.actor_type,95U<<16);store(actor+layout.actor_control,list);store(list,cone);
+    jfg::HiddenShipThrusters scope;
+    require(!scope.hide(layout,bytes,actor,code));
+    bytes[((actor+layout.actor_flags)&0xffff)^3U]=4;
+    const auto before=bytes;
+    require(scope.hide(layout,bytes,actor,code));require(jfg::PresentationGuestView(bytes).u32(list)==0);
+    scope.restore();require(bytes==before);
+    code[0x44]^=1;require(!scope.hide(layout,bytes,actor,code));require(bytes==before);
+  }
   // Only the known camera helper must fail the native object-draw gate. Its
   // whole state (including path flags/pose) must survive draw and unwinding.
   {
@@ -413,6 +460,7 @@ int main() {
     setup();const auto original=bytes;
     require((ram.u16(actor+6)&0xC00U)==0); // Old native path would draw the mesh.
     {
+      {jfg::CameraHelperPresentationScope off(jfg::test::renderer_layout,bytes,draw,actor,false);require(!off.applied());}
       jfg::CameraHelperPresentationScope scope(jfg::test::renderer_layout,bytes,draw,actor);require(scope.applied());
       require(ram.u16(actor+6)==0x402);
       auto expected=original;expected[((actor+6)&0xFFFFFFU)^3U]=4;
@@ -812,6 +860,77 @@ int main() {
     }
     auto changed=after;changed[1].world[0]+=200;
     (void)run(changed,next,false); // actual world relocation poisons all joints
+    {
+      // A new tracer (Mizar eye beam) takes its birth endpoint from its actor's
+      // own previous position instead of holding still for one source interval.
+      // Without that endpoint it is held exactly as before.
+      const jfg::PresentationMatrix tb_camera{1,0,0,0,0,1,0,0,0,0,1,1,0,0,0,0};
+      const jfg::SemanticPresentationSample tb_anchor{{951,1,2,9,7,0},{0,0,1000},tb_camera,true};
+      const jfg::SemanticPresentationSample tb_born{{952,1,2,9,0x54524143U,0},{100,0,1000},tb_camera,true};
+      jfg::SemanticBirthEndpoints tb_births;
+      jfg::SemanticPresentationPrevious tb_endpoint{};
+      tb_endpoint.world={10,0,1000};tb_endpoint.camera=tb_camera;tb_endpoint.matched=true;
+      tb_births[tb_born.key]=tb_endpoint;
+      jfg::SemanticPresentationHistory tb_with;
+      (void)tb_with.record({tb_anchor},100,true,true);
+      const auto tb_result=tb_with.record({tb_anchor,tb_born},102,true,true,nullptr,nullptr,nullptr,&tb_births);
+      require(tb_result[1].matched && tb_result[1].world[0]==10);
+      jfg::SemanticPresentationHistory tb_without;
+      (void)tb_without.record({tb_anchor},100,true,true);
+      require(!tb_without.record({tb_anchor,tb_born},102,true,true)[1].matched);
+      // A birth endpoint that would jump across the screen is still a cut.
+      tb_births[tb_born.key].world={900,0,1000};
+      jfg::SemanticPresentationHistory tb_far;
+      (void)tb_far.record({tb_anchor},100,true,true);
+      require(!tb_far.record({tb_anchor,tb_born},102,true,true,nullptr,nullptr,nullptr,&tb_births)[1].matched);
+    }
+    {
+      // A large actor's few fast extremities (first Mizar claw slam: ~3 of
+      // ~1,000 vertices step 130-470 units) are articulated motion, not a
+      // relocation: the whole actor keeps one interpolated phase.
+      std::vector<jfg::SemanticPresentationSample> large;
+      for(unsigned v=0;v<9;++v) {
+        auto point=body;point.key[0]=902;point.key[5]=v;point.world={150.0f*float(v),0,100};
+        large.push_back(point);
+      }
+      const auto record_pair=[&](const auto& first,const auto& second) {
+        jfg::SemanticPresentationHistory h;
+        cameras[4]={10,old_pose,old_camera};
+        (void)h.record(first,100,true,true,nullptr,nullptr,&cameras);
+        cameras[4]=next;
+        return h.record(second,102,true,true,nullptr,nullptr,&cameras);
+      };
+      auto slam=large;for(auto& point:slam)point.camera=new_camera;
+      slam[8].world[0]+=300;slam.push_back(slam[8]); // includes an identical UV clone
+      auto with_clone=large;with_clone.push_back(large[8]);
+      for(const auto& point:record_pair(with_clone,slam))require(point.matched);
+      auto teleport=large;
+      for(auto& point:teleport) {point.camera=new_camera;point.world[0]+=1600;}
+      for(const auto& point:record_pair(large,teleport))require(!point.matched);
+      auto beyond=large;for(auto& point:beyond)point.camera=new_camera;
+      beyond[8].world[0]+=800; // more than half of the actor's extent
+      for(const auto& point:record_pair(large,beyond))require(!point.matched);
+      // Only a few owned vertices of a large actor (a claw part) move together.
+      // The game's own root step decides: root still -> articulation; root
+      // jump -> relocation; unknown root -> the bulk median rule (a cut here).
+      std::vector<jfg::SemanticPresentationSample> part;
+      for(unsigned v=0;v<3;++v) {
+        auto point=body;point.key[0]=903;point.key[1]=(std::uint64_t(0x80100000U)<<32U)|1U;
+        point.key[5]=v;point.world={300.0f*float(v),0,100};part.push_back(point);
+      }
+      auto swung=part;for(auto& point:swung) {point.camera=new_camera;point.world[0]+=150;}
+      const auto record_steps=[&](const std::map<std::uint32_t,float>* steps) {
+        jfg::SemanticPresentationHistory h;
+        cameras[4]={10,old_pose,old_camera};
+        (void)h.record(part,100,true,true,nullptr,nullptr,&cameras,nullptr,steps);
+        cameras[4]=next;
+        return h.record(swung,102,true,true,nullptr,nullptr,&cameras,nullptr,steps);
+      };
+      const std::map<std::uint32_t,float> root_still{{0x80100000U,10.0f}},root_jump{{0x80100000U,500.0f}};
+      for(const auto& point:record_steps(&root_still))require(point.matched);
+      for(const auto& point:record_steps(&root_jump))require(!point.matched);
+      for(const auto& point:record_steps(nullptr))require(!point.matched);
+    }
     changed=after;changed[1].valid=false;
     (void)run(changed,next,false);
     changed=after;changed[1].key[5]++; // missing logical vertex
@@ -1335,6 +1454,50 @@ int main() {
     ram=saved_ram;
   }
   {
+    // Mizar's two eye sprites share an actor but own independent histories.
+    // Direct draws bind the emitted anchor, never its rotating scratch address.
+    const auto saved_ram=ram;
+    w32(0x800FB114U,80);w32(0x800F2CA8U,1);
+    w32(0x80130000U,0x80100000U);w8(0x801000A0U,0);
+    w8(0x8011001FU,0);w32(0x8010006CU,0);
+    w32(0x80100068U,0x801D0000U);
+    w32(0x801100ACU,0x801C0000U);
+    w32(0x801C0000U,0x801A0000U);w32(0x801C0004U,0x801A0100U);
+    jfg::PresentationIdentityTracker direct{jfg::test::renderer_layout};
+    const auto emit=[&](unsigned anchor,unsigned slot,unsigned index,std::uint64_t tick) {
+      direct.direct_sprite(ram,anchor,0x80100000U,0x801A0000U+index*256U,index,slot,tick);
+    };
+    emit(0x80190000U,0x101U,0,150);emit(0x80190010U,0x102U,1,150);
+    const auto direct_first=direct.capture(ram,150);
+    require(direct_first.sprites.size()==2);
+    const auto glow=jfg::presentation_sprite_key(direct_first.sprites[0],7);
+    const auto flare=jfg::presentation_sprite_key(direct_first.sprites[1],7);
+    require(glow!=flare && glow!=jfg::presentation_sprite_key(direct_first.sprites[0],8));
+    // Same actor/slot survives a new anchor and native frame.
+    w8(0x80190000U,9);w8(0x80190010U,9);
+    emit(0x80190100U,0x101U,0,152);emit(0x80190110U,0x102U,1,152);
+    auto next=direct.capture(ram,152);
+    require(next.sprites.size()==2 && jfg::presentation_sprite_key(next.sprites[0],7)==glow &&
+            jfg::presentation_sprite_key(next.sprites[1],7)==flare);
+    // Reusing scratch, changing control, invalid assets and allocation reuse
+    // must never borrow an earlier effect's interpolation history.
+    w8(0x80190100U,17);require(direct.capture(ram,152).sprites.size()==1);
+    w32(0x80100068U,0x801D0100U);require(direct.capture(ram,152).sprites.empty());
+    emit(0x80190100U,0x100U,0,154);next=direct.capture(ram,154);
+    require(next.sprites.size()==1 && jfg::presentation_sprite_key(next.sprites[0],7)!=glow);
+    w32(0x801C0000U,0x801A0200U);emit(0x80190100U,0x100U,0,154);
+    require(direct.capture(ram,154).sprites.empty());
+    w32(0x801C0000U,0x801A0000U);emit(0x80190100U,0x101U,0,156);
+    next=direct.capture(ram,156);require(next.sprites.size()==1);
+    const auto before_retire=jfg::presentation_sprite_key(next.sprites[0],7);
+    direct.retire(0x80100000U);emit(0x80190100U,0x101U,0,158);
+    require(jfg::presentation_sprite_key(direct.capture(ram,158).sprites[0],7)!=before_retire);
+    require(direct.capture(ram,165).sprites.empty());
+    emit(0x80190100U,0x101U,0,166);w32(0x800F2CA8U,0);
+    require(direct.capture(ram,166).sprites.empty());
+    ram=saved_ram;
+  }
+  {
     const auto saved_ram=ram;
     w32(0x800FB114U,80);w32(0x800F2CA8U,1);
     w32(0x80130000U,0x80100000U);w8(0x801000A0U,0);
@@ -1398,6 +1561,33 @@ int main() {
   require(jfg::presentation_rigid_key(rigid_scene,0x190000U,0x160001U,1)[0]==0);
   require(jfg::presentation_rigid_key(rigid_scene,0x190000U,0x160000U,4)[0]==0);
   require(jfg::presentation_rigid_key(rigid_scene,0x190000U,0x160000U,0)[0]==0);
+  {
+    // A custom-printed draw's own world matrix (objPrintCustomObject ->
+    // mathMtxCatF -> mathMtxF2L; Mizar's shock sphere) owns static vertex
+    // batches outside any model. Every batch under that verified matrix
+    // shares one key; an ordinary camPushModelMtx owner still needs geometry.
+    w32(0x801A0000U,0x40A00000U);
+    jfg::PresentationIdentityTracker custom{jfg::test::renderer_layout};
+    custom.rigid(ram,0x80192000U,0x80100000U,200,0,0x801A0000U);
+    const auto custom_scene=custom.capture(ram,200);
+    require(custom_scene.rigids.size()==1 && custom_scene.rigids[0].custom && custom_scene.rigids[0].pose.world[0]==5);
+    const auto custom_first=jfg::presentation_rigid_key(custom_scene,0x192000U,0x170000U,8);
+    const auto custom_second=jfg::presentation_rigid_key(custom_scene,0x192000U,0x1700B0U,16);
+    require(custom_first[0]!=0 && custom_first[3]!=0 && custom_first==custom_second && (custom_first[2]&0xFFFFFFFFU)==0x43555354U);
+    require(jfg::presentation_rigid_key(rigid_scene,0x190000U,0x170000U,3)[0]==0);
+    require(jfg::presentation_rigid_key(custom_scene,0x192000U,0x170000U,0)[0]==0);
+    // An actor with no model instances (US LightBeam shards) is keyed by its
+    // own verified camPushModelMtx matrix, like a custom draw.
+    w8(0x8011001FU,0);
+    jfg::PresentationIdentityTracker shard{jfg::test::renderer_layout};
+    shard.rigid(ram,0x80190000U,0x80100000U,200);
+    const auto shard_scene=shard.capture(ram,200);
+    require(shard_scene.rigids.size()==1 && !shard_scene.rigids[0].custom && shard_scene.models.empty());
+    const auto shard_key=jfg::presentation_rigid_key(shard_scene,0x190000U,0x170000U,8);
+    require(shard_key[0]!=0 && shard_key[3]!=0 && (shard_key[2]&0xFFFFFFFFU)==0x43555354U &&
+            shard_key==jfg::presentation_rigid_key(shard_scene,0x190000U,0x170050U,4));
+    w8(0x8011001FU,1);
+  }
   {
     // The same key actor/model is drawn repeatedly. Native key indices must
     // distinguish identical geometry, independent of matrix address/draw order.

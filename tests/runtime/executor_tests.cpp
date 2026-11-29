@@ -137,6 +137,25 @@ void test_never_started_participant_shuts_down() {
     // Destructor shutdown() must not hang joining the never-resumed thread.
 }
 
+void test_thread_body_exception_returns_to_scheduler() {
+    // The OS-thread backend must report a body exception through resume(),
+    // like the fiber backend, rather than terminating the process.
+    BatonExecutor executor;
+    const int id = executor.spawn([](BatonExecutor& ex, int) {
+        ex.yield_to_scheduler();
+        throw std::runtime_error("guest body failure");
+    });
+    check(!executor.resume(id), "body yielded before failing");
+    bool caught = false;
+    try { (void)executor.resume(id); }
+    catch (const std::runtime_error& error) {
+        caught = std::string_view(error.what()) == "guest body failure";
+    }
+    check(caught, "body exception rethrown by resume");
+    executor.shutdown();
+    check(executor.participant_count() == 1U, "failed participant joined on shutdown");
+}
+
 void test_diagnostic_wake_boundaries() {
     for (unsigned spin : {0U, 50U}) for (bool enabled : {false, true}) {
         BatonExecutor ex;
@@ -293,6 +312,7 @@ int main() {
     test_single_runner_no_overlap();
     test_shutdown_unwinds_parked_participant();
     test_never_started_participant_shuts_down();
+    test_thread_body_exception_returns_to_scheduler();
     if (failures != 0) {
         std::cerr << failures << " failure(s)\n";
         return 1;

@@ -13,7 +13,7 @@ import argparse, hashlib, json, re, shutil, subprocess, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_FILES = ('jfg-native-boot.exe', 'SDL2.dll', 'dxcompiler.dll', 'dxil.dll')
+GAME_FILES = ('jfg-native-boot.exe', 'SDL2.dll', 'dxcompiler.dll', 'dxil.dll', 'jfg-support-capture.exe', 'jfg-wer-capture.dll')
 VC_RUNTIME_FILES = ('concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vccorlib140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll')
 RUNTIME_FILES = GAME_FILES + VC_RUNTIME_FILES
 
@@ -69,6 +69,10 @@ def package(launcher: Path, runtime, output: Path, version: str, vc_runtime: Pat
         if identity.get('build_runtime_sha256')!=complete['files'][0]['sha256']:
             raise ValueError('Runtime differs from its build identity')
         if identity.get('build_dirty')!='0':raise ValueError('Use a reviewed clean runtime build')
+        if identity.get('build_capture_sha256') != digest(directory/'jfg-support-capture.exe'):
+            raise ValueError('Capture helper differs from its build identity')
+        if identity.get('build_wer_sha256') != digest(directory/'jfg-wer-capture.dll'):
+            raise ValueError('Crash reporting module differs from its build identity')
         # The packaged inventory includes the supplied CRT. Program identity and
         # build provenance stay unchanged; hashes cover the actual copied files.
         bundled=dict(bundled,files=complete['files']);program_bundle.validate_manifest(bundled)
@@ -83,7 +87,7 @@ def package(launcher: Path, runtime, output: Path, version: str, vc_runtime: Pat
         for item in (ROOT/'launcher/ui'/folder).glob('*.txt'):files['licenses/'+item.name]=item
     for relative in ('fonts/manifest.json','licenses/provenance.json'):
         files['licenses/'+('font-manifest.json' if relative.startswith('fonts') else 'provenance.json')]=ROOT/'launcher/ui'/relative
-    for name in ('n64recomp','rt64','plume','cic','ares'):
+    for name in ('n64recomp','rt64','plume','cic','ares','cen64'):
         files['licenses/'+name+'-LICENSE.txt']=ROOT/'patches'/name/'LICENSE.upstream'
     for item in (ROOT/'launcher/runtime-licenses').glob('*.txt'):files['licenses/runtime/'+item.name]=item
     # Fixed names only; never recurse into build, profile or ROM directories.

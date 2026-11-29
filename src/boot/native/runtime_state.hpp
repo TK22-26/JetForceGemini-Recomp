@@ -7,6 +7,7 @@
 #include "jfg/renderer/camera_trig_precision.hpp"
 #include "jfg/renderer/native_blur_mode.hpp"
 #include "jfg/renderer/rain_fade.hpp"
+#include "jfg/renderer/reticle_presentation.hpp"
 #include "jfg/renderer/fog_settings.hpp"
 #include "jfg/runtime/execution_local.hpp"
 #include "jfg/game/rom_catalog.hpp"
@@ -19,6 +20,10 @@
 #include JFG_NATIVE_GAME_HEADER
 #include "jfg/runtime/flying_motion.hpp"
 #include "jfg/boot/native_cache_all.hpp"
+#include "jfg/boot/rcp_task_clock.hpp"
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+#include "../rcp/original_rsp_clock.hpp"
+#endif
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -50,6 +55,7 @@
 #include "jfg/boot/native_shadow_filter.hpp"
 #include "jfg/boot/direct_sp_access.hpp"
 #include "jfg/boot/direct_mi_mask_access.hpp"
+#include "jfg/boot/direct_io_access.hpp"
 #include "jfg/renderer/interpolation_bridge.hpp"
 #include "jfg/renderer/blur_source_audit.hpp"
 #include "jfg/renderer/frame_diagnostics_state.hpp"
@@ -135,6 +141,7 @@
 #include "jfg/renderer/presentation_identity.hpp"
 #include "jfg/renderer/actor_lod_presentation.hpp"
 #include "jfg/renderer/shadow_settings.hpp"
+#include "jfg/runtime/original_bug_fixes.hpp"
 #include "jfg/renderer/interpolation_history.hpp"
 #include "jfg/renderer/vi_presentation.hpp"
 #include "jfg/runtime/audio_task_bridge.hpp"
@@ -488,15 +495,16 @@ static_assert(mappings_are_strictly_sorted(),
 struct PendingLiveGraphicsTask final {
   jfg::Rt64GraphicsTask task{};
   std::array<std::uint32_t, 6U> descriptor{};
-  std::vector<std::byte> rdram;
+  std::shared_ptr<std::vector<std::byte>> rdram;
   bool skipped = false;
+  bool submitted_at_launch = false;
   std::uint64_t base_renderer_generation = 0U;
   std::vector<jfg::Rt64RdramRange> changed;
   std::vector<jfg::Rt64RdramRange> overlay_dirty;
   bool overlays_initialized = false;
 };
 struct GraphicsSnapshotCache final {
-  std::vector<std::byte> rdram;
+  std::shared_ptr<std::vector<std::byte>> rdram;
   std::uint64_t renderer_generation = 0U;
   std::vector<jfg::Rt64RdramRange> overlay_dirty;
   bool overlays_initialized = false;
@@ -522,13 +530,25 @@ struct State : JfgOriginalTimingFast {
   State() : JfgOriginalTimingFast{} { execution_fast_revision = UINT64_MAX; }
   bool ledgered = false;
 #if defined(JFG_PHASE8_LIVE_RUNTIME)
+#if defined(_WIN32)
+  LiveRt64Window* video_window = nullptr;
+  jfg::VideoSettings active_video{};
+#endif
   bool presentation_identity_enabled = false;
+  bool original_bug_fixes = true;
+  jfg::FlightMusicPolicy flight_music;
   std::uint32_t presentation_keyboard_key = UINT32_MAX;
   jfg::PresentationIdentityTracker presentation_identities{kRendererGameLayout};
   struct CameraFade { std::uint32_t actor=0,control=0,header=0; std::uint64_t tick=0, update=0; unsigned alpha=255; };
   std::array<CameraFade,4> pc_camera_fades{};
   std::uint64_t camera_fade_updates=0;
   jfg::rain::Runtime rain_fade;
+  struct QueuedReticleLine {
+    unsigned entry;
+    std::uint64_t tick;
+    jfg::reticle::Line line;
+  };
+  std::array<std::vector<QueuedReticleLine>,2> reticle_queues;
 #endif
   bool os_initialized = false;
   jfg::GeneratedOverlayRuntime *runtime = nullptr;
@@ -542,8 +562,19 @@ struct State : JfgOriginalTimingFast {
   std::unordered_set<std::uint32_t> active_overlay_sections;
   // Linked section metadata is immutable for this generated root. Dynamic
   // allocation/publication checks still run for every dispatched call.
-  std::unordered_map<std::uint32_t,
-      std::pair<std::uint32_t, JfgGeneratedSectionMetadata>> generated_section_cache;
+  struct LinkedDispatch {
+    std::uint32_t section;
+    JfgGeneratedSectionMetadata metadata;
+    bool has_relocation_entry;
+  };
+  std::unordered_map<std::uint32_t, LinkedDispatch> generated_section_cache;
+  struct DispatchLookup {
+    std::uint32_t target{};
+    std::size_t sdk_index{};
+    const LinkedDispatch* linked{};
+    bool valid{};
+  };
+  std::array<DispatchLookup, 512> dispatch_lookups{};
   std::unordered_set<std::uint32_t> guest_overlay_loads_in_progress;
   // Fresh guest loads recreate DATA/BSS before their init callback. Suspended
   // modules resume the existing state and must never enter this set.
@@ -555,6 +586,8 @@ struct State : JfgOriginalTimingFast {
   jfg::SdlControllerBackend sdl_controllers;
 #endif
   jfg::ControllerInputGate controller_input_gate;
+  bool launcher_menu_shortcut = false;
+  std::array<jfg::LauncherMenuChord, jfg::kControllerDeviceCount> launcher_menu_chords{};
   std::filesystem::path controller_config_path;
   jfg::AsyncConfigFiles controller_config_files;
   jfg::AsyncConfigFiles navigation_config_files;
@@ -584,6 +617,7 @@ struct State : JfgOriginalTimingFast {
   bool vi_blacked = true;
   std::uint64_t vi_retraces = 0U;
   std::uint64_t vi_frames = 0U;
+  std::uint64_t last_vi_interrupt_count = 0U;
   std::uint64_t vi_interrupts = 0U;
   std::uint64_t vi_messages_delivered = 0U;
   std::uint32_t retrace_target = 3U;
@@ -614,6 +648,10 @@ struct State : JfgOriginalTimingFast {
   std::uint64_t diagnostic_input_suspend_begin=0,diagnostic_input_suspend_end=0;
   bool native_audio_source = false;
   bool native_rom_api = false;
+  bool cutscene_native_rom_api = false;
+  std::uint32_t cutscene_inflate_decoded = 0;
+  std::uint32_t cutscene_inflate_fallbacks = 0;
+  std::uint32_t cutscene_loader_thread = 0;
   std::uint64_t native_rom_api_reads=0,native_rom_api_bytes=0;
   bool native_audio_playback = false;
   std::uint64_t native_audio_source_requests = 0;
@@ -769,6 +807,11 @@ struct State : JfgOriginalTimingFast {
   unsigned cutscene_chain_level=0,cutscene_chain_group=0,cutscene_chain_count=0;
 
   jfg::DayNightFogFrames daynight_fog_frames;
+  std::shared_ptr<const jfg::WeaponHudArt> weapon_hud_art;
+  bool weapon_hud_art_checked=false;
+  jfg::WeaponShortcutIdle weapon_shortcut_idle;
+  std::uint32_t favorite_control=0;
+  std::uint64_t favorite_vi=0;
   jfg::NativeCutscenePrompt cutscene_prompt{};
   std::unordered_map<std::uint32_t,jfg::NativeCutscenePrompt> cutscene_prompt_submissions;
 
@@ -776,6 +819,13 @@ struct State : JfgOriginalTimingFast {
   std::array<jfg::ModernControlsConfig,4> modern_controls{};
   std::array<jfg::ModernAimLatch,4> modern_aim_latch{};
   std::array<jfg::ModernScopeZoom,4> modern_scope_zoom{};
+  struct WeaponKeyState {
+    std::uint16_t held{};
+    std::uint8_t edge{}, pending{};
+    std::uint32_t actor{};
+    std::uint64_t vi{};
+  };
+  std::array<WeaponKeyState,4> weapon_keys{};
   std::array<std::uint8_t,4> modern_live_flags{};
   std::array<bool,4> modern_physical_neutral{true,true,true,true};
   std::array<jfg::ControllerReplaySample,4> pc_frames{};
@@ -786,6 +836,9 @@ struct State : JfgOriginalTimingFast {
   std::array<jfg::ModernMovementLatch,4> modern_movement_latch{};
   std::uint32_t pc_shoulder_actor=0;
   std::uint32_t pc_animation_actor=0;
+#if defined(JFG_CAMERA_PROBE_ENABLED)
+  std::vector<std::uint8_t> pc_camera_probe_ram;
+#endif
   float pc_camera_ticks=0;
   bool pc_camera_resolved_valid=false;
   jfg::PcOrbitPoint pc_camera_resolved{};
@@ -832,6 +885,16 @@ struct State : JfgOriginalTimingFast {
   std::int8_t latched_controller_stick_x = 0;
   std::int8_t latched_controller_stick_y = 0;
   bool latched_controller_connected = true;
+  struct ControllerReadout {
+    std::uint64_t vi, transfer;
+  };
+  std::optional<ControllerReadout> controller_readout;
+  struct ReadButtons {
+    int device = -1;
+    std::uint16_t delivered = 0;
+  };
+  std::array<ReadButtons,4> controller_button_history{};
+  std::optional<jfg::InputReplayEvent> pending_controller_record;
   jfg::DeterministicInputReplay input_replay;
   bool input_replay_loaded = false;
   bool input_replay_by_poll = false;
@@ -896,6 +959,12 @@ struct State : JfgOriginalTimingFast {
   bool reticle_trace_started = false, reticle_trace_active = false, reticle_trace_enabled = false;
   std::uint32_t reticle_actor = 0U, reticle_control = 0U;
   GameplayTrace gameplay_trace;
+  GameplayTrace flight_trace;
+  std::uint32_t flight_stage{}, flight_sequence{};
+  bool flight_trace_enabled{}, ground_trace_enabled{}, ground_workload_enabled{}, scene_trace_enabled{};
+  bool rdram_trace_enabled{}, trace_this_rsp_bus{};
+  std::uint32_t memory_trace_launches{};
+  std::array<JfgRdramBankTraffic, 8> cpu_bus_traffic{};
   // Explicit copied-save fixture; never accepted in normal Play.
   std::uint64_t diagnostic_ichor_warp_vi = 0;
   bool diagnostic_ichor_warp_done = false;
@@ -906,6 +975,46 @@ struct State : JfgOriginalTimingFast {
   bool diagnostic_host_clock_requested = false;
   bool diagnostic_native_recovery_enabled = true;
   bool flying_motion_adapter_enabled = true;
+  std::uint32_t suspended_graphics_task = 0;
+  bool original_rsp_enabled = false;
+  // Coupling of the original RSP/RDP model to the CPU's same-window RDRAM
+  // traffic. It locksteps the device worker with the guest thread and held
+  // Play below real time (AUDIT-20261124 device-speed), so Play leaves it
+  // off; JFG_DIAGNOSTIC_RDRAM_CONTENTION=1 restores it for parity work.
+  bool rdram_contention_lockstep = false;
+  // lightPrepare calls given the unattenuated Enhanced main light (diagnostic count).
+  std::uint64_t enhanced_main_light_restores = 0;
+  // Traced-only JFG_DIAGNOSTIC_PRINT_TYPES: calls made while objPrintObject
+  // draws an actor of one of these behavior types (RENDER-MIZAR-SLAM).
+  // objPrintCustomObject actor (a0) while its custom draw runs, and that draw's
+  // last mathMtxCatF(world, camera, out): binds a custom float world matrix to
+  // the emitted mathMtxF2L matrix (Mizar shock sphere, RENDER-MIZAR-SLAM).
+  std::uint32_t custom_print_actor = 0;
+  std::array<std::uint32_t,2> custom_matrix_cat{};
+  // Traced-only JFG_DIAGNOSTIC_TRACE_CALLS: guest functions whose calls are
+  // logged with caller, arguments and the active custom/print actor.
+  std::vector<std::uint32_t> diagnostic_trace_calls;
+  // Traced-only JFG_DIAGNOSTIC_SCOPE_CALLS: functions whose nested calls are logged.
+  std::vector<std::uint32_t> diagnostic_scope_calls;
+  std::array<std::uint32_t,5> diagnostic_scope{};
+  std::vector<std::pair<std::array<std::uint32_t,3>,std::uint64_t>> diagnostic_scope_counts;
+  std::vector<std::pair<std::array<std::uint32_t,2>,std::uint64_t>> diagnostic_trace_call_counts;
+  std::vector<std::uint16_t> diagnostic_print_types;
+  std::uint32_t diagnostic_printing_actor = 0;
+  std::vector<std::pair<std::array<std::uint32_t,3>,std::uint64_t>> diagnostic_print_counts;
+#ifdef JFG_ORIGINAL_RSP_PIPELINE
+  std::shared_ptr<const std::vector<std::byte>> suspended_rsp_memory;
+  JfgRspMeasurement rsp_measurement{};
+  JfgDpcState physical_display{};
+  std::shared_ptr<const JfgRasterMemory> physical_raster;
+  std::optional<std::uint64_t> display_count;
+  std::unique_ptr<OriginalRspClock> original_rsp_clock;
+  ViScanoutCursor rsp_scanout;
+  std::uint64_t rsp_launch_count = 0, rsp_host_wait_us = 0;
+  std::vector<std::uint32_t> rsp_host_thread_ids;
+  bool rsp_result_ready = false;
+  bool rsp_yield_requested = false, graphics_dp_delivered = false;
+#endif
   jfg::flight::ReferenceCadence flying_motion_reference =
       jfg::flight::reference_for(jfg::game::linked::descriptor.revision);
   std::uint64_t diagnostic_clock_boundary_vi = 0;
@@ -993,6 +1102,9 @@ struct State : JfgOriginalTimingFast {
   std::vector<std::byte> rt64_rdram;
   std::uint32_t graphics_color_image = 0U;
   bool graphics_frame_ready = false;
+  bool present_at_device_field = false;
+  std::optional<jfg::Rt64ViRegisters> displayed_field;
+  std::vector<std::uint8_t> displayed_field_pixels;
   std::array<std::uint32_t, 64U> recent_graphics_color_images{};
   std::array<std::uint32_t, 64U> recent_graphics_command_addresses{};
   std::array<std::uint32_t, 64U> recent_graphics_vi_selections{};

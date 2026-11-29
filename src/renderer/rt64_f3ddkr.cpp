@@ -4,9 +4,11 @@
 #include "jfg/runtime/cutscene_skip_label.hpp"
 #include "jfg/renderer/glass_uv_history.hpp"
 #include "jfg/renderer/beam_uv_history.hpp"
+#include "jfg/renderer/sprite_list_motion.hpp"
 #include "jfg/renderer/shadow_uv_history.hpp"
 #include "jfg/renderer/shadow_presentation.hpp"
 #include "jfg/renderer/shadow_settings.hpp"
+#include "jfg/runtime/original_bug_fixes.hpp"
 #include "enhanced_shadow_collect.hpp"
 #include "jfg/renderer/enhanced_shadow_caster.hpp"
 #include "rt64_f3ddkr.hpp"
@@ -44,6 +46,18 @@
 #include <unordered_map>
 
 namespace jfg {
+std::span<const std::uint32_t> consume_indexed_draw_faces(const RT64::Projection& projection,
+    std::uint32_t triangles, std::span<const std::uint32_t> indices, std::size_t& cursor) {
+    if (!projection.usesViewport()) return {};
+    if (cursor > indices.size() || triangles > (indices.size() - cursor) / 3U) {
+        cursor = indices.size();
+        return {};
+    }
+    const auto faces = indices.subspan(cursor, static_cast<std::size_t>(triangles) * 3U);
+    cursor += faces.size();
+    return faces;
+}
+
 namespace {
 
 constexpr std::uint8_t kOpDmaMatrix = 0x01U;
@@ -78,7 +92,7 @@ constexpr std::uint32_t kMaximumMoveMemBytes = 64U;
 
 struct SemanticVertexState {
     SemanticPresentationSample sample;
-    SemanticPresentationSample shadow_caster;
+
     PresentationMatrix world{};
     std::uint32_t source = 0;
     std::uint32_t uv_source = 0; // Exact DMA triangle corner, independent of vertex clones.
@@ -86,6 +100,10 @@ struct SemanticVertexState {
     float camera_fade=0.0F; // Added proximity fade only; zero leaves native material intact.
     std::uint32_t camera_fade_actor=0;
     std::array<std::uint64_t, 4> billboard_key{}, rigid_key{};
+    // Owned sprite's clip offset to its actor's previous position (births).
+    std::optional<std::array<float,4>> billboard_birth;
+    // The same for a custom or model-less rigid draw's actor (rigid births).
+    std::optional<std::array<float,4>> rigid_birth;
     // Points into this task's immutable identities; consumed before begin()
     // replaces that shared snapshot or clears the per-task vertex metadata.
     const RigidPresentationPose* rigid_pose = nullptr;
@@ -93,6 +111,12 @@ struct SemanticVertexState {
     const PresentationConeIdentity* cone_owner = nullptr;
     const PresentationModelIdentity* cone_model = nullptr;
 };
+// Previous update's shade colours of one mesh, by local vertex index.
+struct MeshColors {
+    PresentationMatrix matrix{};
+    std::vector<std::uint32_t> colors;
+};
+
 struct Context {
     std::optional<RendererGameLayout> game_layout;
     RT64::Application* application = nullptr;
@@ -119,6 +143,8 @@ struct Context {
     bool enhanced_shadows = false;
     std::uint64_t vi_tick = 0U;
     PresentationHistory presentation_history;
+    std::vector<PresentationSpriteClip> previous_sprite_clips;
+    std::vector<SpriteRows> previous_sprite_rows;
     std::optional<NativeBlurPass> blur_pass;
     std::uint32_t blur_list_address = 0;
     struct PendingBlurWorld {
@@ -136,6 +162,12 @@ struct Context {
     AttachedEffectHistory attached_effect_history;
     EffectAttachmentFrames attachment_frames;
     GlassUvHistory glass_uv_history;
+    // Billboard corners of the previous scene, by owner key and corner ordinal.
+    std::map<std::pair<std::array<std::uint64_t,4>,unsigned>,std::array<float,3>> billboard_corners;
+    // Primitive and environment colours of the previous scene, by call identity.
+    std::unordered_map<std::uint64_t,std::array<float,8>> call_colors;
+    // Shade colours of the previous scene, by mesh shape, ordinal and local vertex.
+    std::unordered_map<std::uint64_t,MeshColors> mesh_colors;
     BeamUvHistory beam_uv_history;
     ShadowUvHistory shadow_uv_history;
     std::shared_ptr<const PresentationSceneIdentity> identities;
@@ -147,6 +179,7 @@ struct Context {
     std::array<const PresentationReflectionIdentity*,kMatrixCount> reflection_owners{};
     bool semantic_target = false;
     std::vector<SemanticVertexState> semantic_vertices;
+    std::vector<SemanticPresentationSample> caster_samples;
     // Synchronous interpreter scratch only. Published frames own their data;
     // the semantic worker is joined before any of this storage is reused.
     std::vector<SemanticPresentationSample> semantic_samples;
@@ -544,16 +577,18 @@ SemanticVertexState semantic_vertex(const Context& context,std::uint32_t source,
                                    const PresentationTracerIdentity* tracer,
                                    const PresentationShockwaveIdentity* wave,
                                    const PresentationModelIdentity* bridge,
-                                   const PresentationVertexIdentity& identity) {
+                                   const PresentationVertexIdentity& identity,
+                                   SemanticPresentationSample* caster) {
     SemanticVertexState result;
     result.source = source;
+    if (caster) *caster = {};
     if(!context.identities || context.billboard) return result;
     const auto slot=context.selected_matrix;
-    if(context.enhanced_shadows && context.caster_matrix_valid[slot])
-        result.shadow_caster=enhanced_shadow_caster(identity,
+    if(caster && context.caster_matrix_valid[slot])
+        *caster=enhanced_shadow_caster(identity,
             presentation_matrix(context.caster_matrices[slot]),local);
-    if(context.enhanced_shadows && rigid && !result.shadow_caster.valid)
-        result.shadow_caster=enhanced_shadow_rigid_caster(*context.identities,*rigid,
+    if(caster && rigid && !caster->valid)
+        *caster=enhanced_shadow_rigid_caster(*context.identities,*rigid,
             source,presentation_matrix(context.matrices[slot]),local);
     if(tracer) {
         if(const auto vertex=tracer_presentation_vertex(*tracer,source,
@@ -688,12 +723,22 @@ void dma_vertex(RT64::State* state, RT64::DisplayList** dl) {
     hlslpp::float4x4 unanchored_matrix{};
     bool anchored_billboard = false;
     std::array<std::uint64_t, 4> billboard_key{};
-    const auto rigid_key = (context->interpolate || context->enhanced_shadows) && context->identities &&
+    std::optional<std::array<float,4>> billboard_birth;
+    const auto rigid_key =(context->interpolate || context->enhanced_shadows) && context->identities &&
             context->semantic_target && !context->billboard
         ? presentation_rigid_key(*context->identities,
             context->matrix_physical_addresses[context->selected_matrix], address,
             static_cast<std::uint32_t>(count))
         : std::array<std::uint64_t, 4>{};
+    // Traced evidence: an owned matrix whose vertices match no known geometry
+    // range, i.e. a custom draw without interpolation ownership.
+    if (!rigid_key[0] && context->identities && context->semantic_target && !context->billboard &&
+        interpolation_trace_enabled())
+        if (const auto* unkeyed = presentation_rigid_owner(*context->identities,
+                context->matrix_physical_addresses[context->selected_matrix]))
+            trace_interpolation("rigid-unkeyed", context->vi_tick, unkeyed->actor, address,
+                static_cast<unsigned>(count), context->matrix_physical_addresses[context->selected_matrix],
+                0.0f, unkeyed->lifetime, 0U);
     const auto* rigid_owner = (context->interpolate || context->enhanced_shadows) && context->identities &&
         (rigid_key[0] || !context->identities->beams.empty() || !context->identities->shockwaves.empty())
         ? presentation_rigid_owner(*context->identities,
@@ -738,6 +783,7 @@ void dma_vertex(RT64::State* state, RT64::DisplayList** dl) {
             for (const auto &sprite : context->identities->sprites)
                 if (sprite.anchor == source) {
                     billboard_key = presentation_sprite_key(sprite,context->camera_ids[0]);
+                    if (sprite.birth_valid) billboard_birth = sprite.birth_clip;
                     break;
                 }
         }
@@ -795,18 +841,23 @@ void dma_vertex(RT64::State* state, RT64::DisplayList** dl) {
             presentation_vertex_identities(*context->identities,
                 context->matrix_physical_addresses[context->selected_matrix],address,
                 std::span<PresentationVertexIdentity>(vertex_identities).first(count));
+        const bool needs_semantics = context->identities && context->semantic_target &&
+            (context->interpolate || context->enhanced_shadows || !context->identities->camera_fades.empty());
+        if (needs_semantics) {
+            context->semantic_vertices.resize(workload.drawData.worldIndices.size());
+            if (context->enhanced_shadows) context->caster_samples.resize(workload.drawData.worldIndices.size());
+        }
         for (std::size_t index = first; index < first + count; ++index) {
             const std::uint32_t global = state->rsp->indices[index];
             if (global >= workload.drawData.posTransformed.size()) {
                 continue;
             }
-            if(context->identities && context->semantic_target &&
-               (context->interpolate || context->enhanced_shadows || !context->identities->camera_fades.empty())) {
-                context->semantic_vertices.resize(workload.drawData.worldIndices.size());
+            if (needs_semantics) {
                 const auto& positions=workload.drawData.posFloats;
                 context->semantic_vertices[global]=semantic_vertex(*context,
                     address+static_cast<std::uint32_t>((index-first)*10U),
-                    {positions[global*3U],positions[global*3U+1U],positions[global*3U+2U]},rigid_owner,beam,tracer,wave,bridge,vertex_identities[index-first]);
+                    {positions[global*3U],positions[global*3U+1U],positions[global*3U+2U]},rigid_owner,beam,tracer,wave,bridge,vertex_identities[index-first],
+                    context->enhanced_shadows ? &context->caster_samples[global] : nullptr);
                 if(const auto* owner=vertex_identities[index-first].owner)
                     for(const auto& fade:context->identities->camera_fades)
                         if(owner->actor==fade.actor)
@@ -816,8 +867,13 @@ void dma_vertex(RT64::State* state, RT64::DisplayList** dl) {
                         }
                 context->semantic_vertices[global].billboard_key =
                     billboard_key;
+                context->semantic_vertices[global].billboard_birth = billboard_birth;
                 context->semantic_vertices[global].rigid_key = rigid_key;
                 context->semantic_vertices[global].rigid_pose = tracer ? &tracer->pose : rigid_owner ? &rigid_owner->pose : nullptr;
+                // Only actor-keyed custom batches (no model geometry) take a birth pose.
+                context->semantic_vertices[global].rigid_birth =
+                    rigid_owner && rigid_key[0] && (rigid_key[2] & 0xFFFFFFFFU) == 0x43555354U &&
+                    rigid_owner->birth_valid ? std::optional<std::array<float,4>>(rigid_owner->birth_clip) : std::nullopt;
             }
             const hlslpp::float4 position =
                 workload.drawData.posTransformed[global];
@@ -937,9 +993,21 @@ void dma_vertex(RT64::State* state, RT64::DisplayList** dl) {
         draw.posScreen.emplace_back(screen);
         if(context.identities && context.semantic_target &&
            (context.interpolate || context.enhanced_shadows || !context.identities->camera_fades.empty())) {
-            const auto semantic=global<context.semantic_vertices.size() ? context.semantic_vertices[global] : SemanticVertexState{};
+            // Logical indices survive vector growth. Copy only after resizing.
+            const auto previous_size = context.semantic_vertices.size();
             context.semantic_vertices.resize(draw.worldIndices.size());
-            context.semantic_vertices[replacement]=semantic;
+            if (global < previous_size)
+                context.semantic_vertices[replacement] = context.semantic_vertices[global];
+            else
+                context.semantic_vertices[replacement] = {};
+            if (context.enhanced_shadows) {
+                const auto previous_casters = context.caster_samples.size();
+                context.caster_samples.resize(draw.worldIndices.size());
+                if (global < previous_casters)
+                    context.caster_samples[replacement] = context.caster_samples[global];
+                else
+                    context.caster_samples[replacement] = {};
+            }
         }
         rsp.indices[vertex] = replacement;
         rsp.used[vertex] = false;
@@ -1008,6 +1076,7 @@ void dma_triangles(RT64::State* state, RT64::DisplayList** dl) {
     } fade_scope{state};
     const RT64::DisplayList command = **dl;
     const std::size_t count = ((command.w0 >> 20U) & 0x0FU) + 1U;
+    context->stats.triangles_submitted += count;
     const std::uint8_t texture =
         static_cast<std::uint8_t>((command.w0 >> 16U) & 0x0FU);
     const std::uint32_t address = detail::resolve_f3ddkr_direct_dma_source(
@@ -1383,6 +1452,149 @@ bool detailed_function_profile_enabled() {
 
 
 
+// A second orthographic pass can draw an articulated foreground model onto
+// the world color image after clearing just its depth. Its original DMA
+// vertices and triangle corners identify which transform owns each endpoint.
+std::size_t foreground_index_start(const RT64::Workload& workload) {
+    const auto none=workload.drawData.faceIndices.size();
+    const auto n=workload.fbPairCount;
+    if (n<3 || n>workload.fbPairs.size()) return none;
+    const auto& world=workload.fbPairs[n-3];
+    const auto& clear=workload.fbPairs[n-2];
+    const auto& front=workload.fbPairs[n-1];
+    if (front.colorImage.width!=320 || front.colorImage.fmt!=G_IM_FMT_RGBA ||
+        front.colorImage.siz!=G_IM_SIZ_16b || world.colorImage.address!=front.colorImage.address ||
+        world.depthImage.address!=front.depthImage.address || !clear.fillRectOnly ||
+        clear.colorImage.address!=front.depthImage.address || front.colorImage.address==front.depthImage.address ||
+        front.projectionCount!=1 || front.projections.empty()) return none;
+    const auto& proj=front.projections.front();
+    if (proj.type!=RT64::Projection::Type::Orthographic || proj.gameCallCount>proj.gameCalls.size()) return none;
+    std::size_t count=0;
+    for (unsigned i=0;i<proj.gameCallCount;++i) count+=3ULL*proj.gameCalls[i].callDesc.triangleCount;
+    return count<=none ? none-count : none;
+}
+
+// The HUD emits each textured sprite as two original F3DDKR triangles. The
+// same weapon can appear more than once in one clipped scrolling list. Keep
+// its draw slot, original corners, texture and clipping origin with the
+// geometry key. A recycled slot with a different asset starts at its endpoint.
+struct OverlaySpriteList {
+    PresentationSpriteClip clip;
+    std::vector<unsigned> matrices;
+    std::vector<unsigned> assets;
+};
+std::vector<OverlaySpriteList> identify_overlay_sprites(const RT64::Workload& workload, Context& context) {
+    std::vector<OverlaySpriteList> lists;
+    const auto& data = workload.drawData;
+    std::size_t cursor = workload.drawRanges.faceIndices.first;
+    for (unsigned f = 0; f < workload.fbPairCount; ++f) {
+        const auto& pair = workload.fbPairs[f];
+        for (unsigned p = 0; p < pair.projectionCount; ++p) {
+            const auto& projection = pair.projections[p];
+            if (!projection.usesViewport()) continue;
+            const bool overlay = projection.type == RT64::Projection::Type::Orthographic;
+            const auto& bounds = projection.scissorRect;
+            OverlaySpriteList list{{f, p, bounds.ulx, bounds.uly, bounds.lrx, bounds.lry, bounds.lry}, {}, {}};
+            for (unsigned i = 0; i < projection.gameCallCount; ++i) {
+                const auto& first = projection.gameCalls[i].callDesc;
+                const auto start = cursor;
+                cursor += static_cast<std::size_t>(first.triangleCount) * 3;
+                if (!overlay || first.scissorRect.ulx <= 0 || first.scissorRect.uly <= 0 ||
+                    (i % 2) || i + 1 >= projection.gameCallCount ||
+                    first.triangleCount != 1 || first.tileCount != 1 || first.loadCount != 1 ||
+                    first.loadIndex >= data.loadOperations.size() || start + 6 > data.faceIndices.size()) continue;
+                const auto& second = projection.gameCalls[i+1].callDesc;
+                if (second.triangleCount != 1 || second.loadCount != 0 || second.tileCount != 1 ||
+                    second.tileIndex != first.tileIndex || second.otherMode.L != first.otherMode.L ||
+                    second.colorCombiner.L != first.colorCombiner.L || second.colorCombiner.H != first.colorCombiner.H) continue;
+                const auto first_vertex = data.faceIndices[start];
+                if (first_vertex >= data.worldIndices.size()) continue;
+                const auto matrix = data.worldIndices[first_vertex];
+                if (matrix >= context.meshes.size()) continue;
+                std::array<std::uint32_t,12> corners{};
+                bool complete = true;
+                for (unsigned j = 0; j < 6; ++j) {
+                    const auto v = data.faceIndices[start+j];
+                    if (v >= data.worldIndices.size() || data.worldIndices[v] != matrix ||
+                        v >= context.semantic_vertices.size()) { complete = false; break; }
+                    const auto& vertex = context.semantic_vertices[v];
+                    if (!vertex.source || !vertex.uv_source || vertex.sample.key[0] ||
+                        vertex.rigid_key[0] || vertex.billboard_key[0]) { complete = false; break; }
+                    corners[2*j] = vertex.source;
+                    corners[2*j+1] = vertex.uv_source;
+                }
+                if (!complete) continue;
+                auto& key = context.meshes[matrix].key;
+                const auto& clip = first.scissorRect;
+                key.insert(key.end(), {0x48554451U, i/2, data.loadOperations[first.loadIndex].texture.address,
+                    static_cast<std::uint32_t>(clip.ulx), static_cast<std::uint32_t>(clip.uly),
+                    static_cast<std::uint32_t>(clip.lrx), first.otherMode.L, first.colorCombiner.L, first.colorCombiner.H});
+                key.insert(key.end(), corners.begin(), corners.end());
+                const auto shares_bounds = [&](const RT64::FixedRect& rect) {
+                    return rect.ulx == bounds.ulx && rect.uly == bounds.uly &&
+                        rect.lrx == bounds.lrx && rect.lry == bounds.lry;
+                };
+                if (shares_bounds(clip) && shares_bounds(second.scissorRect)) {
+                    list.matrices.push_back(matrix);
+                    list.assets.push_back(data.loadOperations[first.loadIndex].texture.address);
+                }
+            }
+            // A list is one tight, shared scissor containing only paired sprites.
+            // Mixed geometry and scissor changes within a projection retain native clipping.
+            if (!list.matrices.empty() && list.matrices.size()*2 == projection.gameCallCount)
+                lists.push_back(std::move(list));
+        }
+    }
+    return lists;
+}
+
+void match_sprite_clips(Context& context, const std::vector<OverlaySpriteList>& lists,
+                        PresentationHistoryFrame& frame) {
+    if (!frame.scene) return;
+    std::vector<PresentationSpriteClip> next;
+    std::vector<SpriteRows> next_rows;
+    for (const auto& list : lists) {
+        auto clip = list.clip;
+        next.push_back(clip);
+        SpriteRows rows{clip,{}};
+        for (std::size_t i=0;i<list.matrices.size();++i) {
+            const unsigned m=list.matrices[i];
+            if (m>=context.meshes.size()) break;
+            auto row=sprite_row(m,list.assets[i],context.meshes[m]);
+            if (!row) break;
+            rows.rows.push_back(*row);
+        }
+        if (rows.rows.size()==list.matrices.size() && rows.rows.size()>=3) {
+            const auto same_clip=[&](const auto& other){return clip.same_list(other.clip);};
+            const auto& before=context.previous_sprite_rows;
+            auto first=std::find_if(before.begin(),before.end(),same_clip);
+            if (first!=before.end() && std::find_if(first+1,before.end(),same_clip)==before.end() &&
+                std::count_if(lists.begin(),lists.end(),same_clip)==1) {
+                const auto restored=match_rotated_sprite_rows(*first,rows,context.meshes,frame);
+                if (restored) trace_interpolation("hud-list-rotation",context.vi_tick,clip.left,clip.top,
+                    unsigned(rows.rows.size()),restored,1.0f,0U,0U);
+            }
+            next_rows.push_back(std::move(rows));
+        }
+        if (!frame.source_interval) continue;
+        const auto same = [&](const auto& other) { return clip.same_list(other); };
+        const auto& history = context.previous_sprite_clips;
+        const auto old = std::find_if(history.begin(), history.end(), same);
+        if (old == history.end() || std::find_if(old+1, history.end(), same) != history.end() ||
+            std::count_if(lists.begin(), lists.end(), [&](const auto& x) { return same(x.clip); }) != 1 ||
+            old->bottom == clip.bottom || std::abs(old->bottom-clip.bottom) > clip.right-clip.left) continue;
+        const bool continuous = std::any_of(list.matrices.begin(), list.matrices.end(), [&](auto matrix) {
+            return matrix < frame.transforms.size() && frame.transforms[matrix].matched;
+        });
+        if (continuous) {
+            clip.previous_bottom = old->bottom;
+            frame.sprite_clips.push_back(clip);
+        }
+    }
+    context.previous_sprite_clips = std::move(next);
+    context.previous_sprite_rows = std::move(next_rows);
+}
+
 void prepare_interpolation(Context& context, RT64::State& state) {
     if (!context.interpolate && !context.enhanced_shadows) return;
     // Every synchronization consumes the preceding offer, including offscreen
@@ -1419,6 +1631,7 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         frame->transforms.resize(data.worldTransforms.size());
         state.setRefreshRate(static_cast<std::uint16_t>(frame->source_interval.rate_hint()));
         publish_presentation_snapshot(&workload, std::move(frame));
+        context.caster_samples.clear();
         context.semantic_vertices.clear();
         return;
     }
@@ -1438,6 +1651,7 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         frame->transforms.resize(data.worldTransforms.size());
         state.setRefreshRate(0U);
         publish_presentation_snapshot(&workload, std::move(frame));
+        context.caster_samples.clear();
         context.semantic_vertices.clear();
         return;
     }
@@ -1517,11 +1731,10 @@ void prepare_interpolation(Context& context, RT64::State& state) {
             }
         }
     }
-    std::vector<SemanticPresentationSample> caster_samples;
+    auto& caster_samples = context.caster_samples;
     std::vector<SemanticPresentationPrevious> caster_previous;
     if(context.enhanced_shadows) {
-        caster_samples.reserve(context.semantic_vertices.size());
-        for(const auto& vertex:context.semantic_vertices)caster_samples.push_back(vertex.shadow_caster);
+        caster_samples.resize(context.semantic_vertices.size());
         const auto world_frame=enhanced_shadow_world_frame();
         context.shadow_caster_history.record_into(caster_samples,context.vi_tick,true,
             context.interpolate,caster_previous,nullptr,nullptr,&world_frame);
@@ -1548,8 +1761,14 @@ void prepare_interpolation(Context& context, RT64::State& state) {
                 const auto [it,inserted]=unique.emplace(
                     std::make_pair(shadow->actor,shadow->projection),proxy);
                 if(!inserted && (it->second.current!=proxy.current ||
-                    it->second.vertical!=proxy.vertical || it->second.lifetime!=proxy.lifetime))
-                    throw std::runtime_error("Enhanced shadows: conflicting sprite producer poses");
+                    it->second.vertical!=proxy.vertical || it->second.lifetime!=proxy.lifetime)) {
+                    // Qualification stops. Play keeps the first pose for this
+                    // actor; Enhanced never falls back to the original shadow
+                    // pipeline (AUDIT-20261124 C1).
+                    if(enhanced_shadows_strict(interpolation_trace_enabled()))
+                        throw std::runtime_error("Enhanced shadows: conflicting sprite producer poses");
+                    enhanced_shadow_suppressed_frames().fetch_add(1,std::memory_order_relaxed);
+                }
             }
         std::vector<SemanticPresentationSample> proxy_samples;
         for(const auto& [id,proxy]:unique) {
@@ -1597,7 +1816,9 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         capture_enhanced_shadow_geometry(frame->enhanced_shadows,context.vi_tick);
         state.setRefreshRate(0U);
         publish_presentation_snapshot(&workload,std::move(frame));
-        context.semantic_vertices.clear();return;
+        context.caster_samples.clear();
+        context.semantic_vertices.clear();
+        return;
     }
     SemanticRigidPoses semantic_rigid_poses;
     std::set<std::uint64_t> semantic_pose_conflicts;
@@ -1635,6 +1856,26 @@ void prepare_interpolation(Context& context, RT64::State& state) {
     }
     auto attached_births=context.attached_effect_history.record(context.attachment_frames,
         attached_vertices,context.vi_tick,scene,semantic_cadence);
+    // A new tracer (Mizar eye beam, projectile) starts from the game's own
+    // previous actor position, as if it had already been travelling, instead
+    // of holding at its first endpoint for one source interval.
+    if(scene && semantic_cadence && context.identities && !context.identities->tracers.empty())
+        for(const auto& sample:context.semantic_samples) {
+            if(!sample.valid || sample.key[4]!=0x54524143U || attached_births.contains(sample.key))continue;
+            for(const auto& tracer:context.identities->tracers) {
+                if(tracer.lifetime!=sample.key[0] ||
+                   ((std::uint64_t(tracer.actor)<<32U)|tracer.control)!=sample.key[1])continue;
+                if(tracer.previous_offset_valid) {
+                    SemanticPresentationPrevious endpoint{};
+                    for(unsigned c=0;c<3;++c)endpoint.world[c]=sample.world[c]+tracer.previous_offset[c];
+                    endpoint.camera=sample.camera;endpoint.matched=true;
+                    endpoint.shadow_lift=sample.shadow_lift;endpoint.shadow_light=sample.shadow_light;
+                    endpoint.shadow_opacity=sample.shadow_opacity;
+                    attached_births.emplace(sample.key,endpoint);
+                }
+                break;
+            }
+        }
     std::fenv_t semantic_environment{};
     const bool semantic_parallel = scene && semantic_samples.size() >= 128 &&
         capture_floating_environment(semantic_environment);
@@ -1642,14 +1883,16 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         [&context, tick = context.vi_tick, scene,
          semantic_cadence, semantic_parallel, semantic_environment,
          poses=std::move(semantic_rigid_poses),cameras=std::move(semantic_cameras),
-         births=std::move(attached_births)]() mutable {
+         births=std::move(attached_births),
+         root_steps=context.identities?&context.identities->actor_steps:nullptr]() mutable {
             const ScopedFloatingEnvironment environment(
                 semantic_parallel ? &semantic_environment : nullptr);
             const auto& values=context.semantic_samples;
             SemanticPresentationDiagnostics reasons;
             const bool audit=blur_source_audit_enabled();
             context.semantic_history.record_into(values, tick, scene, semantic_cadence,
-                context.semantic_previous, (interpolation_trace_enabled() || audit)?&reasons:nullptr,&poses,&cameras,&births);
+                context.semantic_previous, (interpolation_trace_enabled() || audit)?&reasons:nullptr,&poses,&cameras,&births,
+                root_steps);
             if(audit) {
                 // Private fixed-buffer evidence: distinguish native geometry
                 // absence from an all-or-nothing interpolation history rejection.
@@ -1670,7 +1913,7 @@ void prepare_interpolation(Context& context, RT64::State& state) {
                 }
                 for(const auto& [lifetime,row]:actors) {
                     const auto it=reasons.find(lifetime);
-                    const std::array<std::uint64_t,8> zero{};
+                    const SemanticPresentationDiagnostics::mapped_type zero{};
                     const auto& counts=it==reasons.end()?zero:it->second;
                     record_blur_source_audit({tick,lifetime,9U,row.actor,row.model,
                         static_cast<unsigned>(counts[0]),static_cast<unsigned>(counts[1]),
@@ -1698,16 +1941,15 @@ void prepare_interpolation(Context& context, RT64::State& state) {
                 trace_interpolation("semantic-reject",tick,actor,
                     static_cast<unsigned>(counts[0]),static_cast<unsigned>(counts[1]),
                     static_cast<unsigned>(counts[2]),0.0f,counts[3],counts[4]);
+                if(counts[4])trace_interpolation("semantic-motion-detail",tick,actor,
+                    static_cast<unsigned>(counts[4]),static_cast<unsigned>((std::min)(counts[8],std::uint64_t{UINT32_MAX})),
+                    static_cast<unsigned>(counts[9]),0.0f,counts[10],counts[5]);
             }
             return floating_exception_flags();
         });
     auto& meshes=context.meshes;
     meshes.resize(data.worldTransforms.size());
-    for(auto& mesh:meshes) {
-        mesh.key.clear();mesh.positions.clear();mesh.matrix={};
-        mesh.eligible=true;mesh.complete_local_topology=true;
-        mesh.rigid_pose.reset();mesh.camera_owner.reset();mesh.camera_pose.reset();mesh.camera_motion_pose.reset();
-    }
+    for (auto& mesh:meshes) mesh.reset_for_draw();
     auto& local_indices=context.local_indices;
     local_indices.assign(data.worldIndices.size(),0U);
     auto& vertex_counts=context.vertex_counts;
@@ -1741,6 +1983,18 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         mesh.key.push_back(0xFFFFFFFFU);
         mesh.key.push_back(static_cast<std::uint32_t>(mesh.positions.size()));
     }
+    const auto foreground_start=foreground_index_start(workload);
+    struct SightDraw {
+        const PresentationAimSight* owner=nullptr;
+        unsigned corners=0;
+    };
+    std::vector<SightDraw> sight_draws;
+    if (context.identities && !context.identities->aim_sights.empty()) {
+        sight_draws.resize(meshes.size());
+        for (std::size_t m=0;m<meshes.size() && m<data.worldTransformPhysicalAddresses.size();++m)
+            for (const auto& sight:context.identities->aim_sights)
+                if (sight.matrix==data.worldTransformPhysicalAddresses[m]) sight_draws[m].owner=&sight;
+    }
     std::size_t cross_matrix_triangles=0, equal_matrix_triangles=0;
     for (std::size_t t = 0; t + 2 < data.faceIndices.size(); t += 3) {
         const auto a = data.faceIndices[t], b = data.faceIndices[t+1], c = data.faceIndices[t+2];
@@ -1748,8 +2002,34 @@ void prepare_interpolation(Context& context, RT64::State& state) {
             c >= data.worldIndices.size()) continue;
         const auto ma = data.worldIndices[a], mb = data.worldIndices[b], mc = data.worldIndices[c];
         if (ma >= meshes.size() || mb >= meshes.size() || mc >= meshes.size()) continue;
+        if (!sight_draws.empty()) {
+            if (ma!=mb || ma!=mc) {
+                sight_draws[ma].owner=sight_draws[mb].owner=sight_draws[mc].owner=nullptr;
+            } else if (auto& draw=sight_draws[ma];draw.owner) {
+                for (const auto vertex:{a,b,c}) {
+                    if (vertex>=context.semantic_vertices.size() ||
+                        !draw.owner->owns_corner(context.semantic_vertices[vertex].source,
+                                                 context.semantic_vertices[vertex].uv_source)) {
+                        draw.owner=nullptr;
+                        break;
+                    }
+                    ++draw.corners;
+                }
+            }
+        }
         if (ma != mb || ma != mc) {
             ++cross_matrix_triangles;
+            if (t>=foreground_start && a<context.semantic_vertices.size() &&
+                b<context.semantic_vertices.size() && c<context.semantic_vertices.size()) {
+                const std::array<unsigned,3> vertices{a,b,c};
+                std::array<std::array<std::uint32_t,2>,3> corners{};
+                for (std::size_t i = 0; i < vertices.size(); ++i) {
+                    const auto& v = context.semantic_vertices[vertices[i]];
+                    if (!v.sample.key[0] && !v.rigid_key[0] && !v.billboard_key[0])
+                        corners[i] = {v.source, v.uv_source};
+                }
+                if (bind_foreground_triangle({&meshes[ma], &meshes[mb], &meshes[mc]}, corners)) continue;
+            }
             if(allow_shared_matrix_triangle(meshes[ma],meshes[mb],meshes[mc]))
                 ++equal_matrix_triangles;
             continue;
@@ -1757,21 +2037,94 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         meshes[ma].key.insert(meshes[ma].key.end(),
             {local_indices[a], local_indices[b], local_indices[c]});
     }
+    const auto sprite_lists = identify_overlay_sprites(workload,context);
     history_stage(1U); // Geometry keys and local indices.
     // Identical sprite quads must not match a different pickup just because
     // their geometry is equal. Stable actor lifetime + asset + camera owns
     // the billboard transform; texture animation keeps its authored cadence.
     std::map<unsigned, std::array<std::uint64_t, 4>> billboard_owners;
+    std::map<unsigned, std::array<float, 4>> billboard_births;
     for (std::size_t v = 0;
          v < context.semantic_vertices.size() && v < data.worldIndices.size();
          ++v) {
         const auto &key = context.semantic_vertices[v].billboard_key;
-        if (key[0] != 0 && key[3] != 0)
+        if (key[0] != 0 && key[3] != 0) {
             billboard_owners[data.worldIndices[v]] = key;
+            if (const auto& birth = context.semantic_vertices[v].billboard_birth)
+                billboard_births[data.worldIndices[v]] = *birth;
+        }
+    }
+    static const bool color_source_trace=[] {
+#ifdef _MSC_VER
+        char* value=nullptr;std::size_t length=0U;
+        if(_dupenv_s(&value,&length,"JFG_DIAGNOSTIC_COLOR_SOURCES")!=0)return false;
+        const bool enabled=value && length==2U && value[0]=='1';
+        std::free(value);return enabled;
+#else
+        const char* value=std::getenv("JFG_DIAGNOSTIC_COLOR_SOURCES");
+        return value && std::strcmp(value,"1")==0;
+#endif
+    }();
+    // Diagnostic: which colour source each billboard, rectangle or overlay
+    // call uses (vertex shade, primitive or environment colour), so a colour
+    // that steps at the update rate can be attributed to its RDP input.
+    if (color_source_trace && interpolation_trace_enabled()) {
+        const auto pack=[](const auto& c) {
+            const auto byte=[](float x){return static_cast<std::uint32_t>(std::lround(std::clamp(x,0.0f,1.0f)*255.0f));};
+            return (byte(c.x)<<24U)|(byte(c.y)<<16U)|(byte(c.z)<<8U)|byte(c.w);
+        };
+        std::size_t cursor=workload.drawRanges.faceIndices.first;
+        unsigned ordinal=0;
+        for (unsigned f=0; f<workload.fbPairCount; ++f) {
+            const auto& pair=workload.fbPairs[f];
+            for (unsigned p=0; p<pair.projectionCount; ++p) {
+                const auto& projection=pair.projections[p];
+                for (unsigned i=0; i<projection.gameCallCount && i<projection.gameCalls.size(); ++i, ++ordinal) {
+                    const auto& call=projection.gameCalls[i].callDesc;
+                    const auto faces = consume_indexed_draw_faces(projection, call.triangleCount, data.faceIndices, cursor);
+                    const auto span=[](std::int32_t lo,std::int32_t hi) {
+                        const auto d=(std::int64_t(hi)-std::int64_t(lo))/4;
+                        return static_cast<unsigned>(std::clamp<std::int64_t>(d,0,4096));
+                    };
+                    const unsigned rect_w=span(call.rect.ulx,call.rect.lrx), rect_h=span(call.rect.uly,call.rect.lry);
+                    std::uint32_t shade=0U; unsigned matrix=0xFFFFU; std::uint64_t actor=0U;
+                    float alpha_min=-1.0f;
+                    for (std::size_t t=0; t<faces.size(); ++t) {
+                        const auto v=faces[t];
+                        if (v*4U+3U>=data.normColBytes.size() || v>=data.worldIndices.size()) continue;
+                        if (t==0) {
+                            shade=(std::uint32_t(data.normColBytes[v*4U])<<24U)|(std::uint32_t(data.normColBytes[v*4U+1U])<<16U)|
+                                  (std::uint32_t(data.normColBytes[v*4U+2U])<<8U)|data.normColBytes[v*4U+3U];
+                            matrix=data.worldIndices[v];
+                        }
+                        const float a=data.normColBytes[v*4U+3U]/255.0f;
+                        alpha_min=alpha_min<0.0f?a:(std::min)(alpha_min,a);
+                    }
+                    const auto owner=billboard_owners.find(matrix);
+                    if (owner!=billboard_owners.end()) actor=owner->second[1];
+                    const bool large_rect=projection.type==RT64::Projection::Type::Rectangle && rect_w*rect_h>=160*120;
+                    const bool ortho=projection.type==RT64::Projection::Type::Orthographic;
+                    if (!actor && !large_rect && !ortho) continue;
+                    const char* event=actor?"color-billboard":(large_rect?"color-rect":"color-ortho");
+                    trace_interpolation(event,actor?actor:ordinal,context.vi_tick,matrix,
+                        static_cast<unsigned>(call.triangleCount)|(rect_w<<16U),shade,alpha_min,
+                        (std::uint64_t(pack(call.rdpParams.primColor))<<32U)|pack(call.rdpParams.envColor),
+                        (std::uint64_t(call.colorCombiner.H)<<32U)|call.colorCombiner.L);
+                    if (large_rect)
+                        trace_interpolation("color-rect-fill",ordinal,context.vi_tick,call.fillColor,
+                            rect_h,call.otherMode.L,0.0f,
+                            (std::uint64_t(pack(call.rdpParams.blendColor))<<32U)|pack(call.rdpParams.fogColor),
+                            call.otherMode.H);
+                }
+            }
+        }
     }
     for (const auto &[matrix, key] : billboard_owners)
-        if (matrix < meshes.size())
+        if (matrix < meshes.size()) {
             bind_presentation_billboard(meshes[matrix], key);
+            if (const auto birth = billboard_births.find(matrix); birth != billboard_births.end())
+                meshes[matrix].birth_translation = birth->second;
+        }
     const bool rigid_trace = scene && interpolation_trace_enabled();
     const bool rigid_compare=rigid_trace && interpolation_compare_enabled();
     PresentationHistoryFrame rigid_baseline;
@@ -1780,22 +2133,26 @@ void prepare_interpolation(Context& context, RT64::State& state) {
     std::map<unsigned, std::array<std::uint64_t, 4>> rigid_owners;
     std::set<unsigned> rigid_conflicts;
     std::map<unsigned, const RigidPresentationPose*> rigid_poses;
+    std::map<unsigned, std::array<float, 4>> rigid_births;
     for (std::size_t v = 0; v < context.semantic_vertices.size() && v < data.worldIndices.size(); ++v) {
         const auto &key = context.semantic_vertices[v].rigid_key;
         if (!key[0] || !key[3]) continue;
         const auto matrix = data.worldIndices[v];
-        const auto [it, inserted] = rigid_owners.emplace(matrix, key);
+        if (const auto& birth = context.semantic_vertices[v].rigid_birth) rigid_births[matrix] = *birth;
+        const auto [it, inserted] = rigid_owners.try_emplace(matrix, key);
         if (!inserted && it->second != key) rigid_conflicts.insert(matrix);
         const auto* pose=context.semantic_vertices[v].rigid_pose;
         if (pose) {
-            const auto [previous, fresh]=rigid_poses.emplace(matrix,pose);
-            if (!fresh && *previous->second != *pose) rigid_conflicts.insert(matrix);
+            const auto [previous, fresh]=rigid_poses.try_emplace(matrix,pose);
+            if (!fresh && previous->second != pose && *previous->second != *pose) rigid_conflicts.insert(matrix);
         }
     }
     for (const auto &[matrix, key] : rigid_owners) if (matrix < meshes.size()) {
         if (rigid_conflicts.contains(matrix)) meshes[matrix].eligible = false;
         else {
             bind_presentation_rigid(meshes[matrix], key);
+            if (const auto birth = rigid_births.find(matrix); birth != rigid_births.end())
+                meshes[matrix].birth_translation = birth->second;
             const auto pose=rigid_poses.find(matrix);
             if (pose!=rigid_poses.end() && rigid_pose_matches_matrix(*pose->second, meshes[matrix].matrix))
                 meshes[matrix].rigid_pose=*pose->second;
@@ -1828,6 +2185,12 @@ void prepare_interpolation(Context& context, RT64::State& state) {
     if(rigid_compare) camera_shape_baseline=context.camera_shape_baseline_history.record(
         meshes,context.vi_tick,scene);
     if(context.identities)for(std::size_t m=0;m<meshes.size() && m<data.worldTransformPhysicalAddresses.size();++m) {
+        if (!sight_draws.empty() && sight_draws[m].owner && sight_draws[m].corners==12U) {
+            const auto& sight=*sight_draws[m].owner;
+            auto& mesh=meshes[m];
+            mesh.controller_sight=true;
+            mesh.key.insert(mesh.key.end(),{0x53494748U,sight.player,sight.weapon,sight.level});
+        }
         const PresentationCameraIdentity* owner=nullptr;
         bool ambiguous=false;
         for(const auto& camera:context.identities->cameras)
@@ -1845,7 +2208,39 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         context.vi_tick % 6U < 2U;
     auto frame = std::make_shared<PresentationHistoryFrame>(
         context.presentation_history.record(meshes, context.vi_tick, scene,
-            rigid_compare || visible_sprite_trace));
+            rigid_compare || visible_sprite_trace,
+            context.identities ? context.identities->field_time : PresentationFieldTime{}));
+    if (scene && interpolation_trace_enabled() && context.identities && !context.identities->aim_sights.empty()) {
+        for (unsigned m=0;m<meshes.size();++m) {
+            if (!meshes[m].controller_sight) continue;
+            const auto& previous=frame->transforms[m];
+            const auto xy=[](const PresentationMatrix& matrix) {
+                return (std::uint64_t(std::bit_cast<std::uint32_t>(matrix[12]))<<32U) |
+                       std::bit_cast<std::uint32_t>(matrix[13]);
+            };
+            trace_interpolation("aim-sight-history",context.vi_tick,data.worldTransformPhysicalAddresses[m],
+                m,previous.matched,frame->source_interval.ticks,1.0f,xy(meshes[m].matrix),xy(previous.previous));
+        }
+    }
+    match_sprite_clips(context, sprite_lists, *frame);
+    // Optional source-scene trace for clipped HUD quads. Asset, slot and matrix
+    // distinguish recycled icons from an actual hold at an authored endpoint.
+    if (scene && interpolation_trace_enabled()) for (const auto& list:sprite_lists) {
+        for (auto m:list.matrices) {
+            if (m>=meshes.size() || m>=frame->transforms.size()) continue;
+            const auto& mesh=meshes[m];const auto& key=mesh.key;
+            const auto it=std::find(key.begin(),key.end(),0x48554451U);
+            if (it==key.end() || key.end()-it<4) continue;
+            const auto& current=mesh.matrix;const auto& prior=frame->transforms[m].previous;
+            const auto xy=[](const PresentationMatrix& v) {
+                return (std::uint64_t(std::bit_cast<std::uint32_t>(v[12]))<<32) |
+                    std::bit_cast<std::uint32_t>(v[13]);
+            };
+            trace_interpolation("hud-list-slot",context.vi_tick,*(it+2),*(it+1),m,
+                unsigned(frame->transforms[m].matched),current[5],xy(current),xy(prior));
+        }
+    }
+
     if(rigid_compare) {
         std::size_t gained=0,lost=0,changed=0,owned=0;
         for(std::size_t m=0;m<meshes.size();++m) {
@@ -2068,6 +2463,202 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         transform.current_camera=samples[v].camera;
         matched_count+=history[v].matched;
         if(history[v].matched && samples[v].world!=history[v].world) ++moving_count;
+    }
+    // Billboard corners: a sprite keeps its owner key while it grows or
+    // shrinks (Mizar's far breath clouds), but only its matrix was blended, so
+    // its size stepped at the update rate. Blend each corner in billboard space
+    // as well (RT64 applies pos - vel * (1 - weight) under the interpolated
+    // matrix). A change beyond the sprite's own extent keeps the native step.
+    if (scene) {
+        using CornerId=std::pair<std::array<std::uint64_t,4>,unsigned>;
+        std::map<CornerId,std::array<float,3>> corners;
+        std::map<unsigned,std::vector<std::pair<std::size_t,CornerId>>> by_mesh;
+        std::map<unsigned,unsigned> ordinals;
+        for (std::size_t v=0; v<data.worldIndices.size() && v*3U+2U<data.posFloats.size() &&
+                v*3U+2U<data.velFloats.size(); ++v) {
+            const auto m=data.worldIndices[v];
+            const auto owner=billboard_owners.find(m);
+            if (owner==billboard_owners.end()) continue;
+            const CornerId id{owner->second,ordinals[m]++};
+            corners[id]={data.posFloats[v*3U],data.posFloats[v*3U+1U],data.posFloats[v*3U+2U]};
+            by_mesh[m].push_back({v,id});
+        }
+        unsigned blended=0;
+        for (const auto& [m,list]:by_mesh) {
+            if (m>=frame->transforms.size() || !frame->transforms[m].matched) continue;
+            float extent=0.0f;
+            for (const auto& entry:list) for (float c:corners[entry.second]) extent=(std::max)(extent,std::abs(c));
+            bool usable=extent>0.0f && std::isfinite(extent);
+            std::vector<std::array<float,3>> velocity;
+            for (const auto& entry:list) {
+                if (!usable) break;
+                const auto old=context.billboard_corners.find(entry.second);
+                if (old==context.billboard_corners.end()) { usable=false; break; }
+                std::array<float,3> d{};
+                float length2=0.0f;
+                for (unsigned c=0;c<3;++c) { d[c]=corners[entry.second][c]-old->second[c]; length2+=d[c]*d[c]; }
+                if (!std::isfinite(length2) || length2>extent*extent) { usable=false; break; }
+                velocity.push_back(d);
+            }
+            if (!usable || velocity.size()!=list.size()) continue;
+            for (std::size_t i=0;i<list.size();++i)
+                for (unsigned c=0;c<3;++c) data.velFloats[list[i].first*3U+c]=velocity[i][c];
+            ++blended;
+        }
+        context.billboard_corners=std::move(corners);
+        if (interpolation_trace_enabled())
+            trace_interpolation("billboard-corners",context.vi_tick,static_cast<unsigned>(by_mesh.size()),
+                blended,0,0,0.0f,0,0);
+    }
+    // Colours between updates. A call that keeps its identity across two
+    // consecutive scene updates blends its primitive and environment colours
+    // with the presented frame's weight (RasterPS, flagged by cameraFade.z),
+    // as positions are blended. Identity is the billboard owner, semantic
+    // vertex or rigid key of the call's first vertex with the call's ordinal
+    // under that key, or a large rectangle draw's projection, combiner and
+    // ordinal.
+    // A call without a previous colour keeps its own (no fade from nothing).
+    // This runs before RT64's fullSync copies each call's RDP parameters into
+    // the draw data, so the call descriptors themselves carry the colours.
+    if (scene && context.interpolate) {
+        std::unordered_map<std::uint64_t,std::array<float,8>> colors;
+        std::unordered_map<std::uint64_t,std::uint64_t> ordinals;
+        const auto mix=[](std::uint64_t hash,std::uint64_t word) {
+            for (unsigned b=0;b<8U;++b) { hash^=(word>>(b*8U))&0xFFU; hash*=0x100000001b3ULL; }
+            return hash;
+        };
+        const auto span=[](std::int32_t lo,std::int32_t hi) {
+            return std::clamp<std::int64_t>((std::int64_t(hi)-std::int64_t(lo))/4,0,4096);
+        };
+        std::size_t cursor=workload.drawRanges.faceIndices.first;
+        unsigned keyed=0,blended=0;
+        for (unsigned f=0; f<workload.fbPairCount; ++f) {
+            auto& pair=workload.fbPairs[f];
+            for (unsigned p=0; p<pair.projectionCount; ++p) {
+                auto& projection=pair.projections[p];
+                for (unsigned i=0; i<projection.gameCallCount && i<projection.gameCalls.size(); ++i) {
+                    auto& call=projection.gameCalls[i].callDesc;
+                    const auto faces = consume_indexed_draw_faces(projection, call.triangleCount, data.faceIndices, cursor);
+                    std::uint64_t base=0xcbf29ce484222325ULL;
+                    bool identified=false;
+                    if (!faces.empty()) {
+                        const auto v=faces.front();
+                        const unsigned m=v<data.worldIndices.size()?data.worldIndices[v]:0xFFFFFFFFU;
+                        const bool matched=m<frame->transforms.size() && frame->transforms[m].matched;
+                        const auto owner=billboard_owners.find(m);
+                        if (owner!=billboard_owners.end() && matched) {
+                            base=mix(base,1U);
+                            for (const auto word:owner->second) base=mix(base,word);
+                            identified=true;
+                        } else if (v<samples.size() && v<history.size() && samples[v].key[0]!=0U && history[v].matched) {
+                            base=mix(base,2U);
+                            for (const auto word:samples[v].key) base=mix(base,word);
+                            identified=true;
+                        } else if (v<context.semantic_vertices.size() && context.semantic_vertices[v].rigid_key[0]!=0U && matched) {
+                            base=mix(base,3U);
+                            for (const auto word:context.semantic_vertices[v].rigid_key) base=mix(base,word);
+                            identified=true;
+                        }
+                    }
+                    // Only rectangle draws: triangle calls retain the last rectangle's
+                    // RDP coordinates, so their rect is not their extent.
+                    if (!identified && projection.type==RT64::Projection::Type::Rectangle &&
+                        span(call.rect.ulx,call.rect.lrx)*span(call.rect.uly,call.rect.lry)>=160*120) {
+                        base=mix(mix(mix(mix(base,4U),(std::uint64_t(f)<<32U)|p),
+                            (std::uint64_t(call.colorCombiner.H)<<32U)|call.colorCombiner.L),
+                            (std::uint64_t(call.otherMode.H)<<32U)|call.otherMode.L);
+                        identified=true;
+                    }
+                    if (!identified) continue;
+                    const auto id=mix(base,ordinals[base]++);
+                    auto& rdp=call.rdpParams;
+                    const std::array<float,8> current{rdp.primColor.x,rdp.primColor.y,rdp.primColor.z,rdp.primColor.w,
+                        rdp.envColor.x,rdp.envColor.y,rdp.envColor.z,rdp.envColor.w};
+                    ++keyed;
+                    const auto old=context.call_colors.find(id);
+                    if (old!=context.call_colors.end() && old->second!=current) {
+                        const auto& c=old->second;
+                        rdp.jfgPrevPrimColor={c[0],c[1],c[2],c[3]};
+                        rdp.jfgPrevEnvColor={c[4],c[5],c[6],c[7]};
+                        rdp.cameraFade.z=1.0f;
+                        ++blended;
+                    }
+                    colors[id]=current;
+                }
+            }
+        }
+        context.call_colors=std::move(colors);
+        if (interpolation_trace_enabled())
+            trace_interpolation("color-blend",context.vi_tick,keyed,blended,0,0,0.0f,0,0);
+    }
+    // Per-vertex shade colours between updates. The game lights vertices on
+    // the CPU, so a moving light (for example an eye beam over the boss and
+    // the floor) changes vertex colours once per update. A mesh is the same
+    // mesh in the next update when its local shape (meshes[m].key: model-space
+    // positions and topology), its ordinal among identical shapes and its
+    // vertex count agree, and its transform is identical or matched. Each of
+    // its vertices then carries current minus previous colour, which
+    // RSPProcessCS scales by the remaining frame weight, as for positions.
+    if (scene && context.interpolate) {
+        const std::size_t vertices = data.worldIndices.size();
+        data.jfgColVelFloats.assign(vertices * 4U, 0.0f);
+        std::vector<std::uint64_t> mesh_id(meshes.size(), 0U);
+        std::unordered_map<std::uint64_t, unsigned> shape_ordinals;
+        for (std::size_t m = 0; m < meshes.size(); ++m) {
+            if (meshes[m].positions.empty()) continue;
+            std::uint64_t shape = 0xcbf29ce484222325ULL;
+            for (const auto word : meshes[m].key) { shape ^= word; shape *= 0x100000001b3ULL; }
+            const auto ordinal = shape_ordinals[shape]++;
+            mesh_id[m] = (shape ^ (std::uint64_t(ordinal) * 0x9E3779B97F4A7C15ULL)) | 1U;
+        }
+        std::vector<std::vector<std::uint32_t>> current(meshes.size());
+        for (std::size_t m = 0; m < meshes.size(); ++m)
+            if (mesh_id[m] != 0U) current[m].assign(meshes[m].positions.size(), 0U);
+        const auto rgba = [&](std::size_t v) {
+            return (std::uint32_t(data.normColBytes[v*4U]) << 24U) | (std::uint32_t(data.normColBytes[v*4U+1U]) << 16U) |
+                   (std::uint32_t(data.normColBytes[v*4U+2U]) << 8U) | data.normColBytes[v*4U+3U];
+        };
+        for (std::size_t v = 0; v < vertices && v*4U+3U < data.normColBytes.size(); ++v) {
+            const auto m = data.worldIndices[v];
+            if (m >= meshes.size() || mesh_id[m] == 0U || v >= context.local_indices.size()) continue;
+            const auto local = context.local_indices[v];
+            if (local < current[m].size()) current[m][local] = rgba(v);
+        }
+        std::vector<const std::vector<std::uint32_t>*> previous(meshes.size(), nullptr);
+        unsigned paired_meshes = 0U;
+        for (std::size_t m = 0; m < meshes.size(); ++m) {
+            if (mesh_id[m] == 0U) continue;
+            const auto old = context.mesh_colors.find(mesh_id[m]);
+            if (old == context.mesh_colors.end() || old->second.colors.size() != current[m].size()) continue;
+            const bool same_transform = old->second.matrix == meshes[m].matrix ||
+                (m < frame->transforms.size() && frame->transforms[m].matched);
+            if (!same_transform) continue;
+            previous[m] = &old->second.colors;
+            ++paired_meshes;
+        }
+        std::size_t changing = 0U;
+        for (std::size_t v = 0; v < vertices && v*4U+3U < data.normColBytes.size(); ++v) {
+            const auto m = data.worldIndices[v];
+            if (m >= meshes.size() || previous[m] == nullptr || v >= context.local_indices.size()) continue;
+            const auto local = context.local_indices[v];
+            if (local >= previous[m]->size()) continue;
+            const auto before = (*previous[m])[local];
+            const auto now = current[m][local];
+            if (before == now) continue;
+            for (unsigned c = 0U; c < 4U; ++c) {
+                const unsigned shift = 24U - 8U * c;
+                data.jfgColVelFloats[v*4U + c] = float((now >> shift) & 0xFFU) - float((before >> shift) & 0xFFU);
+            }
+            ++changing;
+        }
+        std::unordered_map<std::uint64_t, MeshColors> colors;
+        colors.reserve(meshes.size());
+        for (std::size_t m = 0; m < meshes.size(); ++m)
+            if (mesh_id[m] != 0U) colors[mesh_id[m]] = MeshColors{meshes[m].matrix, std::move(current[m])};
+        context.mesh_colors = std::move(colors);
+        if (interpolation_trace_enabled())
+            trace_interpolation("color-vertex", context.vi_tick, paired_meshes, static_cast<unsigned>(changing),
+                                0, 0, 0.0f, 0, 0);
     }
     if(scene && interpolation_trace_enabled()) {
         std::map<unsigned,unsigned> camera_only;
@@ -2378,6 +2969,7 @@ void prepare_interpolation(Context& context, RT64::State& state) {
     }
     state.setRefreshRate(static_cast<std::uint16_t>(frame->defer_to_blur ? 0U : frame->source_interval.rate_hint()));
     publish_presentation_snapshot(&workload, std::move(frame));
+    context.caster_samples.clear();
     context.semantic_vertices.clear();
 }
 
@@ -2452,10 +3044,10 @@ void set_blur_env_color(RT64::State* state, RT64::DisplayList** dl) {
 // The generated button is a small native RGBA16 texture. Upload through RT64's
 // ordinary TMEM decoder, while preserving game TMEM and guest memory. Only the
 // explicitly added HUD rectangle receives this texture; no host overlay exists.
-void draw_native_skip_texture(RT64::State* state, const NativeCutscenePrompt& prompt,
+void draw_native_hud_texture(RT64::State* state, const NativeCutscenePrompt& prompt,
     std::span<const std::uint16_t> pixels, unsigned texture_width, unsigned texture_height,
     int left, int top, int display_width, int display_height,
-    std::uint8_t format=G_IM_FMT_RGBA, std::uint8_t size=G_IM_SIZ_16b) {
+    std::uint8_t format=G_IM_FMT_RGBA, std::uint8_t size=G_IM_SIZ_16b, std::uint8_t opacity=255) {
     auto& rdp=*state->rdp;
     auto& workload=state->ext.workloadQueue->workloads[state->ext.workloadQueue->writeCursor];
     state->flush(); // Complete the preceding game's draw before changing tile state.
@@ -2491,7 +3083,16 @@ void draw_native_skip_texture(RT64::State* state, const NativeCutscenePrompt& pr
     rdp.setTileReplacementHash(tile_index,hash);
     // G_CC_DECALRGBA, one-cycle bilerp, standard translucent surface blending.
     // RT64 stores the native command low word in the upper uint32.
-    rdp.setCombine(0xFFFCF27900FFFFFFULL);
+    if(opacity==255) {
+        rdp.setCombine(0xFFFCF27900FFFFFFULL);
+    } else {
+        // Preserve decal RGB. Both alpha cycles compute (TEXEL0 - 0) * PRIMITIVE + 0.
+        constexpr unsigned high=(0x00FFFFFFU & ~((7U<<12)|(7U<<9)))|(1U<<12)|(3U<<9);
+        constexpr unsigned low=(0xFFFCF279U & ~((7U<<21)|(7U<<18)|(7U<<9)|7U))|
+            (1U<<21)|(3U<<18)|(7U<<9)|7U;
+        rdp.setPrimColor(0,0,0xFFFFFF00U|opacity);
+        rdp.setCombine((std::uint64_t(low)<<32)|high);
+    }
     rdp.setOtherMode(0x000020F0U,0x00504240U);
     rdp.setScissor(0,0,0,prompt.width*4U,prompt.height*4U,RT64::ExtendedAlignment{});
     const auto before=workload.drawData.callTiles.size();
@@ -2546,36 +3147,70 @@ std::array<std::uint16_t,2048> native_skip_ring(float progress) {
     return packed;
 }
 
+void draw_weapon_shortcuts(RT64::State* state,const NativeCutscenePrompt& prompt) {
+    const auto& hud=prompt.weapon_shortcuts;
+    if(!hud.art || !hud.opacity)return;
+    const int scale=prompt.width>=512?2:1;
+    const float center_x = weapon_pad_center_x(hud);
+    const auto draw = [&](std::span<const std::uint16_t> pixels, unsigned texture_width,
+                          unsigned texture_height, const WeaponHudRect& rect) {
+        // Convert the four edges to quarter-pixel RDP coordinates only after
+        // applying the canvas aspect. The pad and icons share one local origin.
+        const auto x = [&](float offset) {
+            return static_cast<int>(std::lround((center_x + offset * hud.horizontal_scale) * 4 * scale));
+        };
+        const auto y = [&](float offset) {
+            return static_cast<int>(std::lround((weapon_pad_y + offset) * 4 * scale));
+        };
+        const int left = x(rect.x), top = y(rect.y);
+        draw_native_hud_texture(state, prompt, pixels, texture_width, texture_height, left, top,
+            x(rect.x + rect.width) - left, y(rect.y + rect.height) - top,
+            G_IM_FMT_RGBA, G_IM_SIZ_16b, hud.opacity);
+    };
+
+    constexpr float half = weapon_pad_size / 2.0f;
+    draw(controller_dpad_texture(), 40, 40, {-half, -half, weapon_pad_size, weapon_pad_size});
+    for (unsigned slot = 0; slot < hud.slots.size(); ++slot) {
+        const auto id = hud.slots[slot];
+        if (id >= hud.art->size()) continue;
+        const auto& icon = (*hud.art)[id];
+        if (!icon.pixels.empty())
+            draw(icon.pixels, icon.width, icon.height, weapon_slot_rect(icon, slot));
+    }
+}
+
 // This is an extra native N64 HUD display list, decoded through the same GBI
 // functions as the game. It allocates no guest RAM and is never a host overlay.
 void draw_cutscene_prompt(Context& context, RT64::State* state) {
     const auto& prompt=context.cutscene_prompt;
     auto& rdp=*state->rdp;
-    if((!prompt.visible && !prompt.transition) || context.cutscene_prompt_drawn ||
+    if((!prompt.visible && !prompt.transition && !prompt.weapon_shortcuts.opacity) || context.cutscene_prompt_drawn ||
        rdp.colorImage.fmt!=G_IM_FMT_RGBA || rdp.colorImage.siz!=G_IM_SIZ_16b ||
        rdp.colorImage.width!=prompt.width ||
        rdp.fillColorStackSize>=RDP_EXTENDED_STACK_SIZE-1 ||
          rdp.primColorStackSize>=RDP_EXTENDED_STACK_SIZE-1 ||
          rdp.colorCombinerStackSize>=RDP_EXTENDED_STACK_SIZE-1 ||
        rdp.scissorStackSize>=RDP_EXTENDED_STACK_SIZE-1)return;
-    const auto commands=prompt.transition ? cutscene_transition_gbi(prompt.width,prompt.height)
-          : cutscene_skip_gbi(prompt.width,prompt.height,0.0f,true);
-    if(commands.empty())return;
+    std::vector<SkipGbiCommand> commands;
+    if(prompt.transition)commands=cutscene_transition_gbi(prompt.width,prompt.height);
+    else if(prompt.visible)commands=cutscene_skip_gbi(prompt.width,prompt.height,0.0f,true);
+    if(commands.empty() && !prompt.weapon_shortcuts.opacity)return;
     const auto modes=rdp.otherMode;
     rdp.pushFillColor();rdp.pushScissor();rdp.pushPrimColor();rdp.pushCombine();
-    if(!prompt.transition) {
+    if(!prompt.transition && !prompt.visible)draw_weapon_shortcuts(state,prompt);
+    if(!prompt.transition && prompt.visible) {
         const int scale=prompt.width>=512?2:1;
         const int cx=(static_cast<int>(prompt.width)-49*scale)*4;
         const int cy=(static_cast<int>(prompt.height)-14*scale)*4;
         const int diameter=36*scale;
         if(prompt.progress>0.0f) {
             const auto ring=native_skip_ring(prompt.progress);
-            draw_native_skip_texture(state,prompt,ring,64,64,
+            draw_native_hud_texture(state,prompt,ring,64,64,
                 cx-24*scale,cy-24*scale,48*scale,48*scale,G_IM_FMT_IA,G_IM_SIZ_8b);
         }
-        draw_native_skip_texture(state,prompt,cutscene_skip_button_rgba16,32,32,
+        draw_native_hud_texture(state,prompt,cutscene_skip_button_rgba16,32,32,
             cx-diameter/2,cy-diameter/2,diameter,diameter);
-        draw_native_skip_texture(state,prompt,cutscene_skip_label_rgba16,64,24,
+        draw_native_hud_texture(state,prompt,cutscene_skip_label_rgba16,64,24,
             cx+33*scale,cy-15*scale,90*scale,30*scale);
     }
     for(const auto words:commands) {
@@ -2590,6 +3225,20 @@ void draw_cutscene_prompt(Context& context, RT64::State* state) {
     context.cutscene_prompt_drawn=true;
 }
 
+void trace_fill_rect(RT64::State* state, RT64::DisplayList** dl) {
+    const auto& command = **dl;
+    if (command.w1 == 0U && command.p0(12, 12) >= 4 * 310 && command.p0(0, 12) >= 4 * 200) {
+        const auto& rdp = *state->rdp;
+        const auto& prim = rdp.primColorStack[rdp.primColorStackSize - 1];
+        const auto& combiner = rdp.colorCombinerStack[rdp.colorCombinerStackSize - 1];
+        if (const auto* context = find_context(state); context && prim.x >= 0.99f && prim.y >= 0.99f && prim.z >= 0.99f)
+            trace_interpolation("screen-white-primitive", context->vi_tick, command.p0(12, 12),
+                static_cast<unsigned>(std::lround(prim.w * 255.0f)), command.p0(0, 12), 0U,
+                prim.w, combiner.H, combiner.L);
+    }
+    RT64::GBI_RDP::fillRect(state, dl);
+}
+
 void full_sync(RT64::State* state, RT64::DisplayList** dl) {
     Context* context = find_context(state);
     const auto start = std::chrono::steady_clock::now();
@@ -2602,6 +3251,7 @@ void full_sync(RT64::State* state, RT64::DisplayList** dl) {
         for (std::uint32_t f = 0; f < workload.fbPairCount; ++f) {
             const auto& pair = workload.fbPairs[f];
             scene = scene || (pair.colorImage.width >= 320U && pair.colorImage.siz == G_IM_SIZ_16b);
+
         }
         if (scene) frame_diagnostic_state().scene(context->vi_tick);
         const auto history_start=std::chrono::steady_clock::now();
@@ -2722,25 +3372,37 @@ void reset(RT64::State* state) {
 }  // namespace
 
 struct Rt64F3ddkr::Impl {
-    explicit Impl(RT64::Application& app) {
+    Impl(RT64::Application& app, bool interpolate, std::optional<RendererGameLayout> game_layout) {
         context.application = &app;
+        context.interpolate = interpolate;
+        context.game_layout = std::move(game_layout);
+        if(context.game_layout) {
+            const auto rate=context.game_layout->vi_rate;
+            context.presentation_history.set_vi_rate(rate);
+            context.rigid_baseline_history.set_vi_rate(rate);
+            context.shared_matrix_baseline_history.set_vi_rate(rate);
+            context.camera_shape_baseline_history.set_vi_rate(rate);
+        }
     }
     Context context;
 };
 
 Rt64F3ddkr::Rt64F3ddkr(RT64::Application& application, const bool interpolate, std::optional<RendererGameLayout> game_layout)
-    : impl_(std::make_unique<Impl>(application)) {
-    impl_->context.interpolate = interpolate;
-    impl_->context.game_layout = std::move(game_layout);
-    if(impl_->context.game_layout) {
-        const auto rate=impl_->context.game_layout->vi_rate;
-        impl_->context.presentation_history.set_vi_rate(rate);
-        impl_->context.rigid_baseline_history.set_vi_rate(rate);
-        impl_->context.shared_matrix_baseline_history.set_vi_rate(rate);
-        impl_->context.camera_shape_baseline_history.set_vi_rate(rate);
-    }
+    : impl_(std::make_unique<Impl>(application, interpolate, std::move(game_layout))) {
     const std::scoped_lock lock(contexts_mutex);
     contexts.emplace(application.state.get(), &impl_->context);
+}
+
+void Rt64F3ddkr::reset_interpolation(bool interpolate) {
+    auto& app = *impl_->context.application;
+    auto next = std::make_unique<Impl>(app, interpolate, impl_->context.game_layout);
+    // Display-list decoding is serialized on the submit owner. Queued draws
+    // keep their already-published immutable snapshots, including while paused.
+    {
+        const std::scoped_lock lock(contexts_mutex);
+        contexts.at(app.state.get()) = &next->context;
+        impl_.swap(next);
+    }
 }
 
 Rt64F3ddkr::~Rt64F3ddkr() {
@@ -2763,11 +3425,12 @@ void Rt64F3ddkr::begin(
     impl_->context.cutscene_prompt_drawn=false;
     impl_->context.identities=std::move(identities);
     impl_->context.enhanced_shadows=shadow_quality_preference().load(std::memory_order_relaxed)==ShadowQuality::enhanced;
+    impl_->context.caster_samples.clear();
     impl_->context.semantic_vertices.clear();
     impl_->context.attachment_frames.clear();
     impl_->context.vi_tick = vi_tick;
     impl_->context.simulation_rdram = simulation_rdram;
-    impl_->context.level_solid_cores=impl_->context.game_layout ? level_solid_core_ranges(*impl_->context.game_layout,PresentationGuestView(simulation_rdram.first(std::min<std::size_t>(simulation_rdram.size(),4U*1024U*1024U)))) : std::vector<LevelSolidCoreRange>{};
+    impl_->context.level_solid_cores=jfg::original_bug_fixes_requested.load(std::memory_order_relaxed) && impl_->context.game_layout ? level_solid_core_ranges(*impl_->context.game_layout,PresentationGuestView(simulation_rdram.first(std::min<std::size_t>(simulation_rdram.size(),4U*1024U*1024U)))) : std::vector<LevelSolidCoreRange>{};
     impl_->context.commands = 0U;
     impl_->context.stats = {};
     impl_->context.failed = false;
@@ -2808,6 +3471,7 @@ void Rt64F3ddkr::install() noexcept {
     context.gbi.map[kOpDisplayList] = &run_display_list;
     context.gbi.map[kOpDmaDisplayList] = &dma_display_list;
     context.gbi.map[G_RDPFULLSYNC] = &full_sync;
+    if (interpolation_trace_enabled()) context.gbi.map[G_FILLRECT] = &trace_fill_rect;
     context.gbi.map[G_SETBLENDCOLOR] = &set_blur_blend_color;
     context.gbi.map[G_SETENVCOLOR] = &set_blur_env_color;
     context.gbi.map[kOpSetPerspNorm] = &set_perspective_normalization;

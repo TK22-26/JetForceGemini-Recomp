@@ -60,7 +60,7 @@ LRESULT CALLBACK liveProcedure(HWND w, UINT m, WPARAM p, LPARAM l) {
     auto *info = reinterpret_cast<MINMAXINFO *>(l);
     int dpi = static_cast<int>(GetDpiForWindow(w));
     info->ptMinTrackSize = {MulDiv(live.kind == "about" ? 640 : live.kind == "audio" ? 440 : live.kind == "settings" ? 620 : live.kind == "video" ? 760 : live.kind == "map" || live.kind == "controllers" ? 720 : 440, dpi, 96),
-                            MulDiv(live.kind == "about" ? 420 : live.kind == "audio" ? 300 : live.kind == "settings" ? 300 : live.kind == "map" ? 500 : 540, dpi, 96)};
+                            MulDiv(live.kind == "about" ? 420 : live.kind == "audio" ? 300 : live.kind == "settings" ? 420 : live.kind == "map" ? 500 : 540, dpi, 96)};
     return 0;
   }
   case WM_SIZE:
@@ -153,7 +153,7 @@ int FrontendLiveToolEntry(HINSTANCE instance, int show) {
   int density = static_cast<int>(IsWindow(live.owner) ? GetDpiForWindow(live.owner) : GetDpiForSystem());
   int initialX = CW_USEDEFAULT, initialY = CW_USEDEFAULT;
   RECT size{0, 0, MulDiv(live.kind == "about" ? 960 : live.kind == "audio" ? 520 : live.kind == "settings" ? 720 : live.kind == "video" ? 840 : live.kind == "map" ? 1200 : live.kind == "controllers" ? 1280 : 486, density, 96),
-            MulDiv(live.kind == "about" ? 640 : live.kind == "audio" ? 320 : live.kind == "settings" ? 320 : live.kind == "video" ? 576 : live.kind == "map" ? 740 : live.kind == "controllers" ? 920 : 716, density, 96)};
+            MulDiv(live.kind == "about" ? 640 : live.kind == "audio" ? 320 : live.kind == "settings" ? 450 : live.kind == "video" ? 576 : live.kind == "map" ? 740 : live.kind == "controllers" ? 920 : 716, density, 96)};
   AdjustWindowRectExForDpi(&size, WS_OVERLAPPEDWINDOW, FALSE, 0, density);
   if(live.kind=="controllers" || live.kind=="video" || live.kind=="audio" || live.kind=="settings" || live.kind=="about") {
     MONITORINFO monitor{sizeof(MONITORINFO)};

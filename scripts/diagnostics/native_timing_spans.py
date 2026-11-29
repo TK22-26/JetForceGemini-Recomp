@@ -16,6 +16,7 @@ if __package__ in (None, ""):
 
 from pathlib import Path
 import re
+from scripts import native_counted_loops
 
 HOOK = re.compile(r'jfg_phase9_execution_probe_predecoded\(0x([0-9a-f]+)U, 0x([0-9a-f]+)U, 0x([0-9a-f]+)U, ctx\);', re.I)
 COMMENT = re.compile(r'(?m)^([ \t]*)// 0x([0-9a-f]{8}):[^\n]*\n', re.I)
@@ -102,9 +103,58 @@ def memory_expression_matches(body: str, word: int, width: int) -> bool:
     return memory_guard_address(body, word, width) is not None
 
 
+def simple_register_op(record: dict) -> bool:
+    # These integer operations cannot trap, touch RAM, change Status, or invoke
+    # an observer. Their modeled cost consists solely of the instruction fetch.
+    word, metadata = record['word'], record['metadata']
+    if record['width'] or (metadata >> 16) & 127 or metadata & 0x3f00:
+        return False
+    op = word >> 26
+    return op in (9, 10, 11, 12, 13, 14, 15, 25) or (
+        op == 0 and word & 63 in (0, 2, 3, 4, 6, 7, 16, 17, 18, 19, 20, 22, 23,
+                                  33, 35, 36, 37, 38, 39, 42, 43, 45, 47, 56, 58, 59, 60, 62, 63))
+
+
+def cached_runs(group: list[dict]) -> dict[int, int]:
+    """Find event-free operations that share one instruction-cache line.
+
+    The fallback can enter at any generated memory label. A successful span
+    requires every memory operand to have its entry value, even after the
+    preceding instructions execute.
+    """
+    runs = {}
+    i = 0
+    while i < len(group):
+        start = i
+        written = set()
+        while i < len(group) and group[i]['pc'] >> 5 == group[start]['pc'] >> 5:
+            rec = group[i]
+            word, width = rec['word'], rec['width']
+            op, rs, func = word >> 26, (word >> 21) & 31, word & 63
+            plain_fp = op == 17 and (rs in (0, 4) or rs in (16, 17) and func in (0, 1, 2, 5, 6, 7))
+            if width:
+                if rs in written or 'RELOC_' in rec['body'] or ((rec['metadata'] >> 12) & 3) not in (1, 2):
+                    break
+            elif not (simple_register_op(rec) or plain_fp):
+                break
+            if width and op in (0x20,0x21,0x23,0x24,0x25,0x27,0x37) or op == 17 and rs == 0:
+                written.add((word >> 16) & 31)
+            elif simple_register_op(rec):
+                written.add(((word >> 11) if op == 0 else (word >> 16)) & 31)
+            written.discard(0)
+            written.update(int(x) for x in re.findall(r'ctx->r(\d+)\s*=(?!=)',rec['body']))
+            i += 1
+        if i-start >= 4:
+            runs[start] = i
+        if i == start:
+            i += 1
+    return runs
+
+
 def rewrite_source(text: str) -> tuple[str, dict[str, int]]:
-    if MARKER in text:
+    if MARKER in text or '/* JFG_CACHED_INTEGER_LOOP */' in text:
         raise ValueError('Native spans require fresh normalized source')
+    original = text
     starts = list(COMMENT.finditer(text))
     records = []
     for i, start in enumerate(starts):
@@ -142,6 +192,8 @@ def rewrite_source(text: str) -> tuple[str, dict[str, int]]:
             current=[]
         if record is not None and record['allowed']: current.append(record)
     if len(current)>=2: groups.append(current)
+    physical_spans = 0
+    register_spans = 0
     for group_index, group in reversed(list(enumerate(groups))):
         flags = 0x100 if any(r['metadata']&0x100 for r in group) else 0
         first = group[0]['pc']
@@ -164,17 +216,53 @@ def rewrite_source(text: str) -> tuple[str, dict[str, int]]:
             lines.append(record['body'])
         last=group[-1]
         lines.append(f'    jfg_native_timing_span_commit(0x{first:08x}U, 0x{last["pc"]:08x}U, 0x{last["word"]:08x}U, {len(group)}U);\n    goto {label}_done;\n    }}\n')
+        runs = cached_runs(group)
+        physical_spans += len(runs)
+        run_end = 0
         for i, record in enumerate(group):
             if record['width']:
                 lines.append(f'{label}_fallback_{i}:\n')
-            lines.append(record['comment']+'    '+record['hook']+record['body'])
+            if i in runs:
+                run_end = runs[i]
+                last_word = group[run_end - 1]['word']
+                lines.append('    {\n')
+                chosen = group[i:run_end]
+                if len(chosen) == 8 and all(simple_register_op(member) for member in chosen):
+                    lines.append(f'    if (jfg_phase9_register_timing_span(0x{record["pc"]:08x}U, '
+                                 f'{run_end-i}U, 0x{last_word:08x}U, ctx)) {{\n')
+                    register_spans += 1
+                else:
+                    memory=[v for v in chosen if v['width']]
+                    cycles=sum((v['metadata']>>16)&127 for v in chosen)
+                    cop1=int(any(v['metadata']&0x100 for v in chosen))
+                    if memory:
+                        addresses=', '.join(memory_guard_address(v['body'],v['word'],v['width']) for v in memory)
+                        kinds=', '.join(str(v['width']+(16 if ((v['metadata']>>12)&3)==2 else 0)) for v in memory)
+                        lines.append(f'    const uint64_t jfg_addresses[] = {{{addresses}}};\n')
+                        lines.append(f'    static const unsigned char jfg_accesses[] = {{{kinds}}};\n')
+                    inputs='jfg_addresses, jfg_accesses' if memory else '0, 0'
+                    lines.append(f'    if (jfg_phase9_cached_timing_span(0x{record["pc"]:08x}U, '
+                                 f'{run_end-i}U, 0x{last_word:08x}U, {cycles}U, {cop1}U, {inputs}, {len(memory)}U, ctx)) {{\n')
+                for step in group[i:run_end]:
+                    lines.append(step['body'])
+                lines.append(f'    goto {label}_cached_done_{run_end};\n    }}\n    }}\n')
+            lines.append(record['comment'] + '    ' + record['hook'] + record['body'])
+            if i + 1 == run_end:
+                lines.append(f'{label}_cached_done_{run_end}:;\n')
         lines.append(f'{label}_done:;\n    }}\n')
         text=text[:group[0]['start']]+''.join(lines)+text[group[-1]['end']:]
-    return text, {'spans':len(groups),'instructions':sum(map(len,groups)),'memory_guards':sum(bool(r['width']) for g in groups for r in g)}
+    if register_spans:
+        text = 'extern int jfg_phase9_register_timing_span(unsigned, unsigned, unsigned, void*);\n' + text
+    if physical_spans > register_spans:
+        text = ('#include <stdint.h>\n'
+                'extern int jfg_phase9_cached_timing_span(unsigned, unsigned, unsigned, unsigned, unsigned, '
+                'const uint64_t*, const unsigned char*, unsigned, void*);\n') + text
+    text, loops = native_counted_loops.rewrite_loops(original, text, COMMENT, HOOK)
+    return text, {'cached_loops':loops,'spans':len(groups),'instructions':sum(map(len,groups)),'memory_guards':sum(bool(r['width']) for g in groups for r in g)}
 
 
 def rewrite_tree(root: Path) -> dict[str,int]:
-    totals={'files':0,'spans':0,'instructions':0,'memory_guards':0}
+    totals={'files':0,'cached_loops':0,'spans':0,'instructions':0,'memory_guards':0}
     paths=list((root/'baseline').glob('*_recomp.c'))+list((root/'support').glob('fn_*.c'))
     for path in sorted(paths):
         before=path.read_text();after,counts=rewrite_source(before)

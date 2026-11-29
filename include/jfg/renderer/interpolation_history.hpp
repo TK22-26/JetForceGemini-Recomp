@@ -34,10 +34,28 @@ struct PresentationMesh {
     // A cross-slot triangle has no complete per-slot topology key. Such a
     // mesh may follow a proven shared transform, but cannot anchor history.
     bool complete_local_topology = true;
+    // The on-screen aiming sight can legitimately cross the viewport in one update.
+    bool controller_sight = false;
     std::optional<RigidPresentationPose> rigid_pose;
     std::optional<std::array<std::uint64_t,2>> camera_owner;
     std::optional<RigidPresentationPose> camera_pose;
     std::optional<RigidPresentationPose> camera_motion_pose;
+    // A keyed sprite's clip-space offset to its actor's own previous position
+    // (PresentationSpriteIdentity::birth_clip): its first scene's previous pose.
+    std::optional<std::array<float,4>> birth_translation;
+    void reset_for_draw() {
+        key.clear();
+        positions.clear();
+        matrix={};
+        eligible=true;
+        complete_local_topology=true;
+        controller_sight=false;
+        rigid_pose.reset();
+        camera_owner.reset();
+        camera_pose.reset();
+        camera_motion_pose.reset();
+        birth_translation.reset();
+    }
 };
 // F3DDKR may reload one numeric transform into several RT64 matrix slots.
 // Equal finite transforms still define one triangle space. Keep incomplete
@@ -52,6 +70,23 @@ inline bool allow_shared_matrix_triangle(PresentationMesh& a,
         return false;
     }
     a.complete_local_topology=b.complete_local_topology=c.complete_local_topology=false;
+    return true;
+}
+// Original vertex and texture-coordinate DMA addresses distinguish native
+// foreground faces that intentionally use different matrices at adjacent
+// corners. Include the ownership mask so exchanging two corners is a cut.
+inline bool bind_foreground_triangle(const std::array<PresentationMesh*,3>& meshes,
+    const std::array<std::array<std::uint32_t,2>,3>& corners) {
+    for (const auto& corner : corners)
+        if (corner[0] == 0 || corner[1] == 0) return false;
+    for (std::size_t i = 0; i < meshes.size(); ++i) {
+        if (std::find(meshes.begin(), meshes.begin()+i, meshes[i]) != meshes.begin()+i) continue;
+        auto& key = meshes[i]->key;
+        key.push_back(0xFFFFFFFDU);
+        for (std::size_t j = 0; j < corners.size(); ++j)
+            key.insert(key.end(), {corners[j][0], corners[j][1],
+                static_cast<std::uint32_t>(meshes[j] == meshes[i])});
+    }
     return true;
 }
 // Known sprite lifetimes own their transform independently of animated local
@@ -91,8 +126,28 @@ struct PresentationTransform {
     // Keep the current joint transform and interpolate the shared camera.
     bool semantic_vertices = false;
     PresentationMatrix current_world{}, previous_camera{}, current_camera{};
+    // Current over previous clip W at the native aiming glyph's model origin.
+    float sight_depth_ratio = 1.0f;
+    float matrix_weight(float phase) const noexcept {
+        if (sight_depth_ratio==1.0f || phase<=0.0f || phase>=1.0f) return phase;
+        // Solve the perspective divide for a linear fraction of screen travel.
+        return phase/(phase+(1.0f-phase)*sight_depth_ratio);
+    }
+};
+struct PresentationSpriteClip {
+    unsigned pair, projection;
+    int left, top, right, previous_bottom, bottom;
+
+    bool same_list(const PresentationSpriteClip& other) const noexcept {
+        return left == other.left && top == other.top && right == other.right;
+    }
+    int at(float alpha) const noexcept {
+        if (!(alpha >= 0.0f && alpha < 1.0f)) return bottom;
+        return previous_bottom + static_cast<int>(std::lround(float(bottom - previous_bottom) * alpha));
+    }
 };
 struct PresentationHistoryFrame {
+    std::vector<PresentationSpriteClip> sprite_clips;
     std::shared_ptr<const EnhancedShadowFrame> enhanced_shadows;
     std::vector<PresentationTransform> transforms;
     std::uint64_t tick = 0;
@@ -135,10 +190,13 @@ inline bool continuous_presentation_motion(const Previous& old,
         if (a[3] <= 0.001f && b[3] <= 0.001f) continue;
         if (a[3] <= 0.001f || b[3] <= 0.001f) return false;
         visible = true;
-        if (b[3]/a[3] < 0.5f || b[3]/a[3] > 2.0f) return false;
+        // The controller sight has a native draw identity. Its model transform
+        // can change sharply as the aim point moves between near and far scenery.
+        if (!current.controller_sight && (b[3]/a[3] < 0.5f || b[3]/a[3] > 2.0f)) return false;
         for (std::size_t c = 0; c < 2; ++c) {
             const float movement = b[c]/b[3] - a[c]/a[3];
-            if (!std::isfinite(movement) || std::abs(movement) > 0.35f) return false;
+            if (!std::isfinite(movement) ||
+                (!current.controller_sight && std::abs(movement)>0.35f)) return false;
         }
     }
     return visible;
@@ -211,10 +269,11 @@ public:
     unsigned vi_rate() const noexcept {return vi_rate_;}
     bool has_continuous_cadence(std::uint64_t tick, bool scene) const {
         const auto delta = tick > previous_tick_ ? tick - previous_tick_ : 0U;
-        return scene && previous_tick_ != 0U && delta >= 1U && delta <= 6U;
+        return scene && previous_tick_ != 0U && delta >= 1U && delta <= max_continuous_presentation_fields;
     }
     PresentationHistoryFrame record(const std::vector<PresentationMesh>& meshes,
-                                    std::uint64_t tick, bool scene, bool diagnostic = false) {
+                                    std::uint64_t tick, bool scene, bool diagnostic = false,
+                                    PresentationFieldTime field_time = {}) {
         PresentationHistoryFrame result;
         result.scene = scene;
         result.tick = tick;
@@ -231,7 +290,8 @@ public:
         // Shape/lifetime, pose, finite-coordinate and motion checks below
         // still reject discontinuities. Long gaps and repeated ticks hold.
         if (has_continuous_cadence(tick, scene))
-            result.source_interval = {static_cast<unsigned>(delta), vi_rate_};
+            result.source_interval = PresentationInterval::between(static_cast<unsigned>(delta),
+                vi_rate_, previous_field_, field_time);
         next_.clear(meshes.size());
         std::vector<std::size_t> indices(meshes.size(),Shapes::empty);
         for(std::size_t i=0;i<meshes.size();++i) {
@@ -257,6 +317,19 @@ public:
             }
             if(result.source_interval && old && continuous_presentation_motion(*old,mesh))
                 result.transforms[i]={old->matrix,true};
+            else if(result.source_interval && !old && mesh.birth_translation) {
+                // New keyed sprite: start from its actor's previous position, as
+                // if it had already been travelling. Keep the projected-motion
+                // bound used for semantic vertices; a larger jump is a cut.
+                auto previous=mesh.matrix;
+                for(unsigned c=0;c<4;++c)previous[12+c]+=(*mesh.birth_translation)[c];
+                const float cw=mesh.matrix[15],pw=previous[15];
+                bool continuous=std::isfinite(pw) && cw>0.001f && pw>0.001f && pw/cw>=0.5f && pw/cw<=2.0f;
+                for(unsigned c=0;c<2 && continuous;++c)
+                    continuous=std::abs(mesh.matrix[12+c]/cw-previous[12+c]/pw)<=0.35f;
+                if(continuous)result.transforms[i]={previous,true};
+                if(diagnostic && continuous)result.debug_reasons[i]|=512U;
+            }
         }
         // Scenery visibility changes can replace every exact geometry key.
         // A byte-bound camera lifetime provides its own endpoint, independent
@@ -362,16 +435,23 @@ public:
             const auto& mesh = meshes[i];
             if (mesh.positions.empty() || !finite_matrix(mesh.matrix)) continue;
             const auto& cohort = cohorts.at(mesh.matrix);
-            result.transforms[i] = {cohort.previous, cohort.anchored && !cohort.blocked};
+            auto& transform=result.transforms[i];
+            transform={cohort.previous,cohort.anchored && !cohort.blocked};
+            if (mesh.controller_sight && transform.matched && cohort.previous[15]>0.0f && mesh.matrix[15]>0.0f) {
+                const float ratio=mesh.matrix[15]/cohort.previous[15];
+                if (std::isfinite(ratio) && ratio>0.0f) transform.sight_depth_ratio=ratio;
+            }
             if(diagnostic) result.debug_reasons[i]|=(cohort.blocked?64U:0U)|(!cohort.anchored?128U:0U);
         }
         std::swap(previous_,next_);
+        previous_field_ = field_time;
         previous_tick_ = tick;
         return result;
     }
 private:
     Shapes previous_,next_;
     std::map<std::array<std::uint64_t,2>,HistoryEndpoint> previous_cameras_;
+    PresentationFieldTime previous_field_{};
     std::uint64_t previous_tick_ = 0;
     unsigned vi_rate_ = 60U; // Generic fixtures; native composition always supplies its rate.
 };

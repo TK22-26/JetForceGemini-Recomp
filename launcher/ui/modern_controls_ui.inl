@@ -9,7 +9,6 @@
   double modernDeadline=0;
   std::string modernPanel, modernNotice, modernReturnFocus, modernViewIdentity;
   std::optional<jfg::ModernControlsConfig> modernRetry;
-  std::function<bool()> modernHasFocus=[this]{return GetForegroundWindow()==window;};
   std::function<bool()> modernKeysNeutral=[] {
     for(int k=1;k<256;++k)if(GetAsyncKeyState(k)&0x8000)return false;
     return true;
@@ -46,7 +45,7 @@
     if(binding==-12)return "Mouse movement";
     if(binding==-10)return "Left stick";
     if(binding==-11)return "Right stick";
-    return pcKeyboard()?pcKeyName(binding):jfg::modern_pad_name(binding,modernGlyphs());
+    return bindingKeyboard()?pcKeyName(binding):jfg::modern_pad_name(binding,modernGlyphs());
   }
   static std::string modernContextName(unsigned context) {
     return context==jfg::kModernMenus?"Menus":context==jfg::kModernScoped?"Scoped aiming":"Gameplay";
@@ -106,7 +105,7 @@
           mcControl("mc-stick-look","<span class=\"mc-option-copy\"><strong>Look / aim</strong><span>Look around and aim independently of movement.</span></span>","mc-action-option");
       } else {
         body=modernPickerHtml();
-        actions=mcControl("mc-free-"+std::to_string(modernSelected),pcKeyboard()?"Leave this key free":"Leave this button free","mc-picker-free");
+        actions=mcControl("mc-free-"+std::to_string(modernSelected),bindingKeyboard()?"Leave this key free":"Leave this button free","mc-picker-free");
       }
     } else if(modernPanel=="palette" || modernPanel=="scope-bindings") {
       title=modernPanel=="scope-bindings"?"Bind scope controls":"Choose an action to rebind";
@@ -115,14 +114,14 @@
       title=modernCapture==-2?"Add an input":"Bind "+std::string(jfg::kModernActions[modernCapture].label);
       body=std::string("<div class=\"mc-capture\"><div class=\"mc-capture-heading\"><span>WAITING FOR INPUT</span><span id=\"mc-capture-count\">12s</span></div>")+
         "<div class=\"mc-card-title\" id=\"mc-capture-status\">"+
-        std::string(modernReleased?(pcKeyboard()?"Press a key, mouse button, or scroll the wheel.":"Press a button, pull a trigger, or move a stick."):"Release all controls first.")+
+        std::string(modernReleased?(bindingKeyboard()?"Press a key, mouse button, or scroll the wheel.":"Press a button, pull a trigger, or move a stick."):"Release all controls first.")+
         "</div><div class=\"mc-capture-progress\"><span id=\"mc-capture-progress\"/></div><p class=\"muted\">"+
-        escape(deviceName(devices[player]))+" · Connected</p><p class=\"muted\">Esc or Cancel keeps your current binding. F11 is reserved for fullscreen.</p></div>";
+        escape(bindingKeyboard() ? "Mouse and keyboard" : deviceName(devices[player]))+" · Connected</p><p class=\"muted\">"+std::string(combined ? (bindingKeyboard() ? "B or Esc cancels." : "Tap B to assign it. Hold B or press Esc to cancel.") : "Esc or Cancel keeps your current binding. F11 is reserved for fullscreen.")+"</p></div>";
     } else if(modernPanel=="conflict") {
       title="This input already has an action";
       body="<p>Assign <strong>"+escape(modernInputName(modernPendingBinding))+"</strong> to <strong>"+
         escape(std::string(jfg::kModernActions[modernPendingAction].label))+"</strong>?</p><p>Also used by: ";
-      const auto conflicts=jfg::modern_binding_conflicts(modern[player],pcKeyboard(),
+      const auto conflicts=jfg::modern_binding_conflicts(modern[player],bindingKeyboard(),
         static_cast<jfg::ModernAction>(modernPendingAction),modernPendingBinding);
       bool first=true;
       for(std::size_t i=0;i<conflicts.size();++i)if(conflicts[i]) {
@@ -137,7 +136,7 @@
       title=modernPanel=="repair"?"Restore unreadable modern profile?":modernResetTuning?"Reset sensitivity and behavior?":"Restore defaults for this input type?";
       body="<p>"+std::string(modernPanel=="repair"?
         "The unreadable Modern Controls file will be backed up before a default profile is written.":
-        modernResetTuning?"Reset tuning for this input type and restore hold-to-aim. Button bindings remain saved.":pcKeyboard()?"Reset keyboard and mouse bindings and sensitivity. Controller bindings and original mapping stay saved.":
+        modernResetTuning?"Reset tuning for this input type and restore hold-to-aim. Button bindings remain saved.":bindingKeyboard()?"Reset keyboard and mouse bindings and sensitivity. Controller bindings and original mapping stay saved.":
         "Reset controller bindings, sticks, sensitivity, and vibration. Keyboard and mouse bindings and original mapping stay saved.")+"</p>";
       actions=modernButton(modernPanel=="repair"?"mc-repair-confirm":"mc-reset-confirm","Restore defaults");
     } else if(modernPanel=="save-error") {
@@ -155,22 +154,22 @@
   }
   bool modernCanSwap() const {
     if(modernPendingAction<0)return false;
-    auto c=modern[player];auto& bindings=pcKeyboard()?c.keys:c.pad;
-    const int old=bindings[modernPendingAction],unbound=pcKeyboard()?0:-1;
+    auto c=modern[player];auto& bindings=bindingKeyboard()?c.keys:c.pad;
+    const int old=bindings[modernPendingAction],unbound=bindingKeyboard()?0:-1;
     if(old==unbound)return false;
-    const auto conflicts=jfg::modern_binding_conflicts(c,pcKeyboard(),
+    const auto conflicts=jfg::modern_binding_conflicts(c,bindingKeyboard(),
       static_cast<jfg::ModernAction>(modernPendingAction),modernPendingBinding);
     int other=-1,count=0;
     for(std::size_t i=0;i<conflicts.size();++i)if(conflicts[i]){other=int(i);++count;}
     if(count!=1)return false;
     bindings[modernPendingAction]=modernPendingBinding;bindings[other]=unbound;
-    const auto next=jfg::modern_binding_conflicts(c,pcKeyboard(),static_cast<jfg::ModernAction>(other),old);
+    const auto next=jfg::modern_binding_conflicts(c,bindingKeyboard(),static_cast<jfg::ModernAction>(other),old);
     return std::none_of(next.begin(),next.end(),[](bool conflict){return conflict;});
   }
   void modernBind(int index,int binding,jfg::ModernBindPolicy policy=jfg::ModernBindPolicy::reject_conflict) {
     if(index<0 || index>=int(jfg::kModernActionCount))return;
     auto candidate=modern[player];
-    const auto result=jfg::rebind_modern_action(candidate,pcKeyboard(),static_cast<jfg::ModernAction>(index),binding,policy);
+    const auto result=jfg::rebind_modern_action(candidate,bindingKeyboard(),static_cast<jfg::ModernAction>(index),binding,policy);
     modernCapture=-1;
     if(result==jfg::ModernBindResult::conflict) {
       modernPendingAction=index;modernPendingBinding=binding;modernPanel="conflict";modernOverlay();return;
@@ -179,7 +178,7 @@
     if(saveModern(candidate)){modernSelected=binding;modal("controllers");}
   }
   void modernBeginCapture(int actionIndex) {
-    if(!modernOnline())return;
+    if(!bindingKeyboard() && !padConnected())return;
     if(modernPanel=="palette" || modernPanel=="scope-bindings")modernReturnFocus=modernSettings?"action-mc-scope-separate":"action-mc-bind-menu";
     learning=keyLearning=-1;modernCapture=actionIndex;modernCapturePlayer=player;
     modernCaptureDevice=devices[player];modernReleased=false;
@@ -213,7 +212,7 @@
         target=target->GetParentNode();
       }
     }
-    if(!pcKeyboard())return message==WM_KEYDOWN || message==WM_SYSKEYDOWN ||
+    if(!bindingKeyboard())return message==WM_KEYDOWN || message==WM_SYSKEYDOWN ||
       message==WM_KEYUP || message==WM_SYSKEYUP || message==WM_CHAR;
     int binding=-1;
     if(message==WM_KEYDOWN || message==WM_SYSKEYDOWN)binding=int(key);
@@ -230,7 +229,7 @@
         label("mc-capture-status","Use a letter, number or function key. Movement keys navigate menus.");
         return true;
       }
-      if(modernReleased && binding!=VK_F11 && modernHasFocus())modernCaptured(binding);
+      if(modernReleased && binding!=VK_F11 && hasControllerFocus())modernCaptured(binding);
       return true;
     }
     return message==WM_KEYUP || message==WM_SYSKEYUP || message==WM_CHAR ||
@@ -256,13 +255,20 @@
     auto* root=el(!modernPanel.empty()?"modern-overlay":devicePicker?"device-picker":"dialog");if(!root)return;
     Rml::ElementList controls;root->QuerySelectorAll(controls,"button, input, select");
     controls.erase(std::remove_if(controls.begin(),controls.end(),[](Rml::Element* e) {
-      return !e->IsVisible(true) || e->HasAttribute("disabled");
+      return !e->IsVisible(true) || e->HasAttribute("disabled") || e->Closest(".combined-tabs");
     }),controls.end());
     if(controls.empty())return;
     auto it=std::find(controls.begin(),controls.end(),doc->GetContext()->GetFocusElement());
     int index=it==controls.end()?(direction<0?0:-1):int(it-controls.begin());
     index=(index+direction+int(controls.size()))%int(controls.size());
-    controls[index]->Focus(true);controls[index]->ScrollIntoView(false);
+    controls[index]->Focus(true);
+    if (combined) {
+      Rml::ScrollIntoViewOptions options;
+      options.vertical = Rml::ScrollAlignment::Nearest;
+      options.behavior = Rml::ScrollBehavior::Instant;
+      auto* row = controls[index]->Closest(".setting-range");
+      (row ? row : controls[index])->ScrollIntoView(options);
+    } else controls[index]->ScrollIntoView(false);
   }
   bool modernAdjustSelect(int direction) {
     auto* select=dynamic_cast<Rml::ElementFormControlSelect*>(doc->GetContext()->GetFocusElement());
@@ -279,13 +285,13 @@
   }
   void modernPoll() {
     if(current!="controllers" || learning>=0 || keyLearning>=0){modernNavReady=false;return;}
-    if(!modernHasFocus()) {
+    if(!hasControllerFocus()) {
       modernNavReady=false;modernNavPrevious={};
       if(modernPanel=="capture")modernCancel("Capture cancelled because the window lost focus.");
       return;
     }
     if(modernPanel=="capture") {
-      if(player!=modernCapturePlayer || devices[player]!=modernCaptureDevice || !modernOnline()) {
+      if(player!=modernCapturePlayer || devices[player]!=modernCaptureDevice || (!bindingKeyboard() && !padConnected())) {
         modernCancel("Capture cancelled because the selected device changed or disconnected.");return;
       }
       if(Rml::GetSystemInterface()->GetElapsedTime()>modernDeadline) {
@@ -294,17 +300,18 @@
       const double remaining=std::max(0.0,modernDeadline-Rml::GetSystemInterface()->GetElapsedTime());
       label("mc-capture-count",std::to_string(int(std::ceil(remaining)))+"s");
       if(auto* progress=el("mc-capture-progress"))progress->SetProperty("width",std::to_string(remaining*100.0/12.0)+"%");
-      const auto active=pcKeyboard()?std::array<bool,27>{}:modernPadActive();
-      const bool neutral=pcKeyboard()?modernKeysNeutral():std::none_of(active.begin(),active.end(),[](bool b){return b;});
+      auto active=bindingKeyboard()?std::array<bool,27>{}:modernPadActive();
+      if (!bindingKeyboard() && filterCaptureBack(active,modernReleased)) return;
+      const bool neutral=bindingKeyboard()?modernKeysNeutral():std::none_of(active.begin(),active.end(),[](bool b){return b;});
       if(!modernReleased && neutral) {
         modernReleased=true;
-        if(el("mc-capture-status"))label("mc-capture-status",pcKeyboard()?
+        if(el("mc-capture-status"))label("mc-capture-status",bindingKeyboard()?
           "Press a key, mouse button, or scroll the wheel.":"Press a button, pull a trigger, or move a stick.");
-      } else if(modernReleased && !pcKeyboard())
+      } else if(modernReleased && !bindingKeyboard())
         for(int b=0;b<27;++b)if(active[b]){modernCaptured(b);break;}
       modernNavReady=false;modernNavPrevious=active;return;
     }
-    if(pcKeyboard() || devices[player]<0 || !connected[devices[player]]){modernNavReady=false;return;}
+    if(combined || pcKeyboard() || devices[player]<0 || !connected[devices[player]]){modernNavReady=false;return;}
     const auto active=modernPadActive();
     if(!modernNavReady) {
       modernNavReady=std::none_of(active.begin(),active.end(),[](bool b){return b;});
@@ -446,8 +453,8 @@
     }
     if(a=="mc-conflict-swap") {
       if(modernCanSwap()) {
-        auto c=modern[player];auto& bindings=pcKeyboard()?c.keys:c.pad;
-        const auto conflicts=jfg::modern_binding_conflicts(c,pcKeyboard(),static_cast<jfg::ModernAction>(modernPendingAction),modernPendingBinding);
+        auto c=modern[player];auto& bindings=bindingKeyboard()?c.keys:c.pad;
+        const auto conflicts=jfg::modern_binding_conflicts(c,bindingKeyboard(),static_cast<jfg::ModernAction>(modernPendingAction),modernPendingBinding);
         const int old=bindings[modernPendingAction];bindings[modernPendingAction]=modernPendingBinding;
         for(std::size_t i=0;i<conflicts.size();++i)if(conflicts[i])bindings[i]=old;
         if(saveModern(c))modal("controllers");

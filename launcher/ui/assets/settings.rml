@@ -1,6 +1,9 @@
 <rml><head><title>Settings</title><link type="text/rcss" href="video-settings.rcss"/><link type="text/rcss" href="settings.rcss"/></head>
 <body><div id="video-shell"><div id="video-content">
 <div id="settings-error"/>
+<div class="section"><div class="section-heading"><span>GAMEPLAY</span></div>
+<div class="row"><span class="game-option">Fix native N64 bugs</span><button id="settings-bug-fixes" aria-label="Fix native N64 bugs"><span>On</span></button></div>
+<div class="small">Correct original game bugs in music, cameras and visual effects.</div></div>
 <div class="section"><div class="section-heading"><span>STORAGE</span></div>
 <div class="storage-location"><span class="small">Data folder</span><div id="settings-location"/></div>
 <button id="settings-change"><span>Change directory...</span></button>

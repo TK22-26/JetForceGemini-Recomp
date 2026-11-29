@@ -5,6 +5,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_ui.hpp"
+#include "../../include/jfg/runtime/original_bug_fixes.hpp"
+#include "../native/video_settings_protocol.hpp"
 #include "fallback_overlay.hpp"
 #include "frontend_build_info.hpp"
 #include "home_scene.hpp"
@@ -38,6 +40,7 @@
 #include <sstream>
 #include <string>
 #include <windows.h>
+#include <windowsx.h>
 #include <wrl/client.h>
 #include <xinput.h>
 namespace fs = std::filesystem;
@@ -153,10 +156,23 @@ struct Ui : Rml::EventListener {
   double keyDeadline = 0;
   // The UI and its integration checks share the same discovery path.
   std::function<DWORD(DWORD, XINPUT_STATE *)> controllerState = XInputGetState;
+  std::function<bool()> hasControllerFocus = [this] { return GetForegroundWindow() == window; };
   bool learnReleased = false;
   double learnDeadline = 0;
   #include "modern_controls_ui.inl"
+  #include "combined_controls.inl"
+  #include "combined_settings.inl"
   void close() {
+    if (combined) {
+      resetPadPage();
+      combined = false;
+      directionHolds = {};
+      confirmQuit = false;
+      devicePicker = false;
+      keyLearning = -1;
+      doc->SetClass("combined-settings", false);
+      el("overlay-confirm")->SetClass("open", false);
+    }
     modernCapture=-1;modernPanel.clear();modernRetry.reset();modernNavReady=false;
     if(controllerWindow || aboutWindow){PostMessageW(window,WM_CLOSE,0,0);return;}
     current.clear();
@@ -193,9 +209,13 @@ struct Ui : Rml::EventListener {
     pcInput[static_cast<std::size_t>(player)]={};
     (void)jfg::parse_pc_input(read(pcFile().c_str()),pcInput[static_cast<std::size_t>(player)]);
   }
-  void savePcInput() {
-    if(writeFile(pcFile(),jfg::serialize_pc_input(pcInput[static_cast<std::size_t>(player)])))
-      label("dialog-note","Saved. Release controls before returning to the game.");
+  bool savePcInput() {
+    if (!writeFile(pcFile(),jfg::serialize_pc_input(pcInput[static_cast<std::size_t>(player)]))) {
+      label("dialog-note","Could not save keyboard settings.");
+      return false;
+    }
+    label("dialog-note","Saved. Release controls before returning to the game.");
+    return true;
   }
   static std::string pcKeyName(int key) {
     switch(key) {
@@ -368,9 +388,15 @@ struct Ui : Rml::EventListener {
     else if(message==WM_XBUTTONDOWN)binding=GET_XBUTTON_WPARAM(key)==XBUTTON1?VK_XBUTTON1:VK_XBUTTON2;
     else if(message==WM_MOUSEWHEEL)binding=GET_WHEEL_DELTA_WPARAM(key)>0?256:257;
     if(binding>=0){
-      if(keyReleased && binding!=VK_F11 && pcKeyboard()) {
-        pcInput[static_cast<std::size_t>(player)].keys[static_cast<std::size_t>(keyLearning)]=binding;
-        keyLearning=-1;savePcInput();modal("controllers");
+      if(keyReleased && binding!=VK_F11 && (pcKeyboard() || (combined && padPage==PadPage::bindings))) {
+        auto& keySlot=pcInput[player].keys[keyLearning];
+        const int previous=keySlot;
+        keySlot=binding;
+        keyLearning=-1;
+        const bool saved=savePcInput();
+        if (!saved) keySlot=previous;
+        modal("controllers");
+        if (!saved) label("dialog-note","Could not save keyboard settings.");
       }
       return true;
     }
@@ -526,7 +552,64 @@ struct Ui : Rml::EventListener {
           b->RemoveAttribute("disabled");
       }
   }
+  bool handlePopupKey(WPARAM key) {
+    if (key == VK_LEFT || key == VK_RIGHT) {
+      constexpr std::array menus{"menu-game", "menu-controllers", "menu-video",
+                                 "menu-audio", "menu-tools", "menu-help"};
+      auto it = std::find(menus.begin(), menus.end(), current);
+      if (it == menus.end()) return false;
+      const auto next = key == VK_RIGHT ? 1 : menus.size() - 1;
+      modal(menus[(static_cast<std::size_t>(it - menus.begin()) + next) % menus.size()]);
+      return true;
+    }
+    auto* focus = doc->GetContext()->GetFocusElement();
+    if (key == VK_RETURN) {
+      if (focus && focus->GetId().starts_with("action-") && !focus->HasAttribute("disabled"))
+        focus->Click();
+      return true;
+    }
+    if (key != VK_UP && key != VK_DOWN && key != VK_HOME && key != VK_END) return false;
+    Rml::ElementList items;
+    el("game-popup")->QuerySelectorAll(items, "button");
+    std::erase_if(items, [](Rml::Element* item) { return item->HasAttribute("disabled"); });
+    if (items.empty()) return true;
+    auto it = std::find(items.begin(), items.end(), focus);
+    if (key == VK_HOME) it = items.begin();
+    else if (key == VK_END) it = std::prev(items.end());
+    else if (key == VK_UP) it = std::prev(it == items.begin() ? items.end() : it);
+    else it = (it == items.end() || std::next(it) == items.end()) ? items.begin() : std::next(it);
+    (*it)->Focus(true);
+    return true;
+  }
+  // Poll raw buttons so this launcher shortcut works with either game control style.
+  bool handleControllerMenu(WORD held, WORD pressed) {
+    constexpr WORD chord = XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_BACK;
+    if ((held & chord) == chord) {
+      if (pressed & chord) {
+        if (combined) {
+          if (confirmQuit) overlayBack(); else close();
+        } else openCombined();
+      }
+      return pressed != 0;
+    }
+    if (combined) return overlayPad(pressed);
+    if (!popup() || !pressed) return false;
+    if (pressed & XINPUT_GAMEPAD_B) close();
+    else if (pressed & (XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) {
+      handlePopupKey((pressed & XINPUT_GAMEPAD_DPAD_LEFT) ? VK_LEFT : VK_RIGHT);
+      handlePopupKey(VK_HOME);
+    } else if (pressed & XINPUT_GAMEPAD_DPAD_UP) handlePopupKey(VK_UP);
+    else if (pressed & XINPUT_GAMEPAD_DPAD_DOWN) handlePopupKey(VK_DOWN);
+    else if (pressed & XINPUT_GAMEPAD_A) handlePopupKey(VK_RETURN);
+    return true;
+  }
+  bool menuPadFocused = false;
   void ports() {
+    const bool focused = !controllerWindow && hasControllerFocus();
+    const bool captureAtStart = overlayCapturing();
+    const bool acceptMenu = focused && menuPadFocused && (current.empty() || popup() || combined);
+    menuPadFocused = focused;
+    bool menuHandled = false;
     refreshControllerAssignments();
     const bool wasKeyboard=pcKeyboard();
     const auto wasConnected=connected;const auto wasDevices=devices;
@@ -558,6 +641,10 @@ struct Ui : Rml::EventListener {
               assignedPlayer);
       }
 
+      if (captureAtStart && acceptMenu && !menuHandled && on && previouslyConnected &&
+          (keyLearning>=0 || (modernPanel=="capture" && bindingKeyboard())) && (pressed & XINPUT_GAMEPAD_B)) {
+        overlayBack(); menuHandled=true;
+      }
       if (learning >= 0 && devices[player] == int(i)) {
         if (!on) {
           learning = -1;
@@ -575,24 +662,42 @@ struct Ui : Rml::EventListener {
           }
           bool neutral = std::none_of(active.begin(), active.end(),
                                       [](bool b) { return b; });
-          if (!learnReleased) {
+          if (filterCaptureBack(active,learnReleased)) {
+            // The hold cancelled this capture.
+          } else if (!learnReleased) {
             if (neutral) {
               learnReleased = true;
               label("dialog-note",
-                    "Press the new button or move an axis. Esc cancels.");
+                    combined ? "Press a button or move an axis. Hold B to cancel." : "Press the new button or move an axis. Esc cancels.");
             }
           } else
             for (int b = 0; b < 27; b++)
               if (active[b]) {
-                mappings[player].bindings[learning] = b;
-                learning = -1;
-                saveController();
+                auto& slot=mappings[player].bindings[learning];
+                const int previous=slot;
+                slot=b;
+                learning=-1;
+                const bool saved=saveController();
+                if (!saved) slot=previous;
                 modal("controllers");
+                if (!saved) label("dialog-note","Could not save controller settings.");
                 break;
               }
         }
       }
-      if (pressed && on && previouslyConnected && current.empty() &&
+      WORD stick = 0;
+      if (s.Gamepad.sThumbLY > 18000) stick |= XINPUT_GAMEPAD_DPAD_UP;
+      if (s.Gamepad.sThumbLY < -18000) stick |= XINPUT_GAMEPAD_DPAD_DOWN;
+      if (s.Gamepad.sThumbLX > 18000) stick |= XINPUT_GAMEPAD_DPAD_RIGHT;
+      if (s.Gamepad.sThumbLX < -18000) stick |= XINPUT_GAMEPAD_DPAD_LEFT;
+      const WORD stickPressed = stick & ~overlaySticks[i];
+      overlaySticks[i] = on ? stick : 0;
+      const bool canNavigate = acceptMenu && !captureAtStart && !menuHandled && on && previouslyConnected;
+      const WORD edges = pressed | (combined ? stickPressed : 0);
+      const WORD repeated = repeatDirection(i, s.Gamepad.wButtons | stick, edges,
+                                             canNavigate && combined && !confirmQuit && modernPanel.empty());
+      if (canNavigate) menuHandled = handleControllerMenu(s.Gamepad.wButtons, edges | repeated);
+      if (acceptMenu && !menuHandled && pressed && on && previouslyConnected && current.empty() &&
           !state.playing && !state.busy && !state.rom.empty() && !state.runtime.empty() && (pressed & XINPUT_GAMEPAD_A))
         action("play");
       buttons[i] = on ? s.Gamepad.wButtons : 0;
@@ -612,6 +717,7 @@ struct Ui : Rml::EventListener {
       if(Rml::GetSystemInterface()->GetElapsedTime()>keyDeadline){keyLearning=-1;modal("controllers");label("dialog-note","Binding timed out. No binding was changed.");}
     }
     modernPoll();
+    if (combined && (current == "controllers" || current == "video" || current == "audio")) syncPadHelp();
     refreshController();
     for (int p = 0; p < 4; p++) {
       bool on = devices[p] == -3 || (devices[p] >= 0 && connected[devices[p]]);
@@ -710,7 +816,7 @@ struct Ui : Rml::EventListener {
   }
   bool popup() const { return current.rfind("menu-", 0) == 0; }
   void modal(const std::string &page) {
-    if (page == "help" && !aboutWindow) { close(); action("about"); return; }
+    if (page == "help" && !aboutWindow && !combined) { close(); action("about"); return; }
     if(page=="pc-input"){modal("controllers");return;}
     struct Building {
       bool &b;
@@ -772,7 +878,7 @@ struct Ui : Rml::EventListener {
       el("game-popup")->SetProperty("display", "block");
       return;
     }
-    el("modal")->SetProperty("display", "block");
+    el("modal")->SetProperty("display", combined ? "flex" : "block");
     std::string html, note = "Settings are saved to your game profile.";
     label("dialog-title", page == "pc-input" ? "KEYBOARD, MOUSE AND AIM"
                           : page == "controllers" ? "CONTROLS"
@@ -796,9 +902,17 @@ struct Ui : Rml::EventListener {
                                                               : "460dp");
     el("dialog-extra")
         ->SetInnerRML(
-            page == "controllers" ? (modernMode()?modernFooterHtml():
+            page == "controllers" && !combined ? (modernMode()?modernFooterHtml():
               (mappings[player].device!=-2?mcControl(pcKeyboard()?"pc-reset":controllerSettings?"mapping-reset-tuning":"reset",pcKeyboard()?"Restore keyboard defaults":controllerSettings?"Reset sensitivity &amp; behavior":"Restore controller defaults"):"")) : "");
-    if (page == "pc-input") {
+    if (combined && (page == "video" || page == "audio" || page == "controllers"))
+      el("dialog")->SetClass("pad-controls",true);
+    if (combined && page == "video") {
+      html = overlayVideoHtml();
+      note = overlayVideoNotice;
+    } else if (combined && page == "audio") {
+      html = overlayAudioHtml();
+      note.clear();
+    } else if (page == "pc-input") {
       html=mappingHtml();
       el("dialog")->SetProperty("width","880dp");el("dialog")->SetProperty("height","640dp");
       note="Changes apply live. Mouse bindings work on the player assigned Keyboard.";
@@ -810,11 +924,14 @@ struct Ui : Rml::EventListener {
              (muted ? std::string("MUTED") : std::to_string(volume) + "%") +
              "</span></div>";
       html += "<div class=\"row\">" + button("down", "-") +
-              "<input class=\"volume\" type=\"range\" min=\"0\" max=\"100\" "
+              "<input id=\"master-volume\" class=\"volume\" type=\"range\" min=\"0\" max=\"100\" "
               "step=\"1\" value=\"" +
               std::to_string(volume) + "\" data-action=\"volume\"/>" +
               button("up", "+") + "</div>";
       note = "Applied immediately. Volume is remembered when muted.";
+    } else if (combined && page == "controllers") {
+      html = padControlsHtml();
+      note.clear();
     } else if (page == "controllers") {
       loadPcInput();
       html=modernHeaderHtml()+modernStyleHtml();
@@ -897,10 +1014,18 @@ struct Ui : Rml::EventListener {
     }
     el("dialog-body")->SetScrollTop(scroll);
     label("dialog-note", note);
-    if (!focusId.empty())
-      if (auto *focus = el(focusId.c_str()))
-        focus->Focus(true);
-    if (page == "video")
+    if (!combined && !focusId.empty())
+      if (auto *focus = el(focusId.c_str())) focus->Focus(true);
+    if (combined) {
+      label("overlay-hint", (page == "video" || page == "audio" || page == "controllers")
+        ? (page == "controllers" && padPage == PadPage::bindings ? "Up/down: Action   Left/right: Input   A: Edit   B: Back" : "Up/down: Choose   Left/right: Change   A: Select   B: Back")
+        : "D-pad / stick: Move   A: Select   B: Back");
+      el("dialog")->SetProperty("width", "920dp");
+      el("dialog")->SetProperty("height", "690dp");
+      for (const auto* tab : overlayTabs)
+        el((std::string("overlay-tab-") + tab).c_str())->SetClass("selected", current == tab);
+    }
+    if (!combined && page == "video")
       el(state.fullscreen ? "action-borderless" : "action-windowed")
           ->SetClass("selected", true);
     if (page == "controllers") {
@@ -910,6 +1035,12 @@ struct Ui : Rml::EventListener {
       if(!modernNotice.empty())label("dialog-note",modernNotice);
     }
     modernOverlay();
+    if (combined && modernPanel.empty() && !focusId.empty()) {
+      // RmlUi needs the rebuilt option's layout before it can restore its focus and scroll position.
+      doc->GetContext()->Update();
+      if (auto* option = el(focusId.c_str()); option && option->IsVisible(true) && !option->Closest(".combined-tabs"))
+        revealPadFocus(option);
+    }
   }
   std::string libraryWire,libraryRegion="us";
   double libraryPoll=0;
@@ -977,6 +1108,7 @@ struct Ui : Rml::EventListener {
       if (event.GetType() == "click") { if (a == "close") close(); else action(a); }
       return;
     }
+    if (combined && overlayEvent(event, a)) return;
     if(modernEvent(event,t,a))return;
     if (event.GetType() == "change") {
       if(a.rfind("pc-key",0)==0) {
@@ -1009,7 +1141,7 @@ struct Ui : Rml::EventListener {
       if (a == "volume") {
         volume = std::clamp(event.GetParameter<int>("value", volume), 0, 100);
         saveAudio();
-        label("volume-value", muted ? "MUTED" : std::to_string(volume) + "%");
+        label("volume-value", !combined && muted ? "MUTED" : std::to_string(volume) + "%");
         return;
       }
       if (a == "session") {
@@ -1073,8 +1205,7 @@ struct Ui : Rml::EventListener {
       auto &c=pcInput[static_cast<std::size_t>(player)];
       if(a=="pc-pad-normal" || a=="pc-pad-expert") {
         const auto previous=mappings[player];mappings[player]=jfg::ControllerMapping{};mappings[player].device=previous.device;mappings[player].device_key=previous.device_key;
-        auto &m=mappings[player];m.bindings[0]=a=="pc-pad-expert"?2:0;m.bindings[10]=a=="pc-pad-expert"?0:2;
-        m.bindings[2]=25;m.bindings[9]=23;m.bindings[11]=7;m.bindings[12]=-1;m.bindings[13]=-1;
+        mappings[player].bindings=originalPadPreset(a=="pc-pad-expert");
         saveController();
       }
       else if(a=="pc-normal" || a=="pc-expert" || (a=="pc-reset" && pcKeyboard())) {
@@ -1303,6 +1434,14 @@ struct Surface {
   HWND window = nullptr, inputChild = nullptr, mouseWindow = nullptr;
   jfg::frontend::FallbackOverlay fallbackOverlay;
   bool ownsMouseCapture = false, closing = false;
+  bool combinedPointerDown = false;
+  void cancelCombinedPointer() {
+    if (!combinedPointerDown) return;
+    combinedPointerDown=false;
+    context->ProcessMouseLeave();
+    context->ProcessMouseButtonUp(0,RmlWin32::GetKeyModifierState());
+    if (composition && inputChild && GetCapture()==inputChild) ReleaseCapture();
+  }
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> gpu;
   ComPtr<IDXGISwapChain1> swap;
@@ -1391,7 +1530,7 @@ struct Surface {
     Microsoft::WRL::ComPtr<ID3D11Resource> buffer;
     target->GetResource(&buffer);
     gpu->OMSetRenderTargets(0, nullptr, nullptr);
-    fallbackOverlay.present(window, device.Get(), gpu.Get(), buffer.Get(), bounds);
+    fallbackOverlay.present(window, device.Get(), gpu.Get(), buffer.Get(), bounds, ui.combined);
   }
   ~Surface() {
     closing = true;
@@ -1416,7 +1555,8 @@ void check(HRESULT r) {
 }
 } // namespace
 bool FrontendUiInit(HWND w, const fs::path &profile,
-                    std::function<void(const std::string &)> action, const std::string &tool, bool previewUpdate) {
+                    std::function<void(const std::string &)> action, const std::string &tool, bool previewUpdate, FrontendVideoApply applyVideo,
+                    std::function<bool(bool)> applyOriginalBugFixes) {
   try {
     surface = std::make_unique<Surface>();
     auto &s = *surface;
@@ -1508,6 +1648,8 @@ bool FrontendUiInit(HWND w, const fs::path &profile,
     s.ui.profile = profile;
     s.ui.updatePreview = previewUpdate;
     s.ui.action = std::move(action);
+    s.ui.applyOverlayVideo = std::move(applyVideo);
+    s.ui.applyOriginalBugFixes = std::move(applyOriginalBugFixes);
     s.ui.controllerWindow=tool=="controllers";
     s.ui.aboutWindow=tool=="about";
     s.ui.doc = s.context->LoadDocument(tool=="about"?"about-window.rml":tool=="audio"?"audio-settings.rml":tool=="settings"?"settings.rml":tool=="video"?"video-settings.rml":tool.empty() || s.ui.controllerWindow?"main.rml":tool=="map"?"live-map.rml":"live-inventory.rml");
@@ -1586,7 +1728,11 @@ void FrontendUiResize() {
 }
 void FrontendUiFrame(const FrontendUiState &state) {
   if (!surface || !surface->context) return;
-  if (IsIconic(surface->window)) { surface->fallbackOverlay.hide(); return; }
+  if (IsIconic(surface->window)) {
+    surface->ui.menuPadFocused = false;
+    surface->fallbackOverlay.hide();
+    return;
+  }
   auto &s = *surface;
   auto &ui = s.ui;
   const auto frameStart = GetTickCount64();
@@ -1616,6 +1762,12 @@ void FrontendUiFrame(const FrontendUiState &state) {
       (state.fullscreen != ui.state.fullscreen && (ui.current == "video" || ui.current == "menu-video")) ||
       (state.pauseInactive != ui.state.pauseInactive && ui.current == "video") ||
       (ui.current == "help" && (state.rom != ui.state.rom || state.playing != ui.state.playing));
+  if (ui.combined && state.playing != ui.state.playing) ui.close();
+  if (ui.combined && ui.current == "video") {
+    // F11 and the desktop command can also change display state while this page is open.
+    if (state.fullscreen != ui.state.fullscreen) ui.overlayVideo.fullscreen = state.fullscreen;
+    if (state.pauseInactive != ui.state.pauseInactive) ui.overlayVideo.pause_inactive = state.pauseInactive;
+  }
   if (state.playing != ui.state.playing) {
     if (state.playing) {
       ui.assignments = jfg::ControllerPorts{};
@@ -1639,7 +1791,7 @@ void FrontendUiFrame(const FrontendUiState &state) {
   }
   ui.doc->SetClass("paused", paused);
   ui.state = state;
-  if (refreshPanel)
+  if (refreshPanel && !ui.current.empty())
     ui.modal(ui.current);
   if(operationBusy) {
     const auto elapsed=std::to_string(operationSeconds)+"s";
@@ -1677,6 +1829,7 @@ void FrontendUiFrame(const FrontendUiState &state) {
     }
   }
   ui.ports();
+  if (!ui.combined) s.cancelCombinedPointer();
   s.context->Update();
   const float clear[] = {0, 0, 0, 0};
   s.gpu->ClearRenderTargetView(s.target.Get(), clear);
@@ -1690,6 +1843,10 @@ void FrontendUiFrame(const FrontendUiState &state) {
 }
 void FrontendUiInputChild(HWND child) { if (surface) surface->inputChild = child; }
 void FrontendUiMessage(UINT m, WPARAM w, LPARAM l, HWND source) {
+  if (surface && (m==WM_CANCELMODE || (m==WM_ACTIVATEAPP && !w) ||
+      (m==WM_CAPTURECHANGED && surface->composition && reinterpret_cast<HWND>(l)!=surface->inputChild)))
+    surface->cancelCombinedPointer();
+  if (surface && m == WM_ACTIVATEAPP && !w) surface->ui.menuPadFocused = false;
   if (surface && !surface->composition &&
       ((m == WM_ACTIVATEAPP && !w) || m == WM_CANCELMODE || (m == WM_CAPTURECHANGED && surface->ownsMouseCapture &&
                              reinterpret_cast<HWND>(l) != surface->window))) {
@@ -1719,6 +1876,12 @@ void FrontendUiMessage(UINT m, WPARAM w, LPARAM l, HWND source) {
     RmlWin32::WindowProcedure(surface->context,surface->ime,surface->window,m,w,l);return;
   }
   if(surface && surface->video) {
+    // Windows supplies the click position on both button events. A capture
+    // change or queued mouse leave can clear RmlUi's hover between them.
+    if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
+      surface->context->ProcessMouseMove(GET_X_LPARAM(l), GET_Y_LPARAM(l),
+                                         RmlWin32::GetKeyModifierState());
+    }
     if(surface->video->keyboard(m,w))return;
     RmlWin32::WindowProcedure(surface->context,surface->ime,surface->window,m,w,l);return;
   }
@@ -1731,8 +1894,32 @@ void FrontendUiMessage(UINT m, WPARAM w, LPARAM l, HWND source) {
     if((m==WM_KILLFOCUS || (m==WM_ACTIVATEAPP && !w)) && ui.learning>=0) {
       ui.learning=-1;ui.modal("controllers");
     }
+    if (ui.combined && m == WM_KEYDOWN && !ui.overlayCapturing()) {
+      if (w == VK_ESCAPE) { ui.overlayBack(); return; }
+      if (w == VK_F10) { ui.close(); ui.modal("menu-game"); return; }
+      if (ui.overlayKey(w)) return;
+    }
+    if (ui.combined && m == WM_SYSKEYDOWN) return;
     if(ui.modernMessage(m,w,l))return;
     if(ui.bindingMessage(m,w))return;
+    if (ui.combined && (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_LBUTTONDBLCLK)) {
+      // The shield forwards clicks in root coordinates. Capture transitions can deliver a
+      // leave between down and up. Resolve both ends of a click from their own coordinates.
+      auto& s = *surface;
+      const int modifiers = RmlWin32::GetKeyModifierState();
+      s.context->ProcessMouseMove(short(LOWORD(l)),short(HIWORD(l)),modifiers);
+      if (m == WM_LBUTTONUP) {
+        s.combinedPointerDown=false;
+        s.context->ProcessMouseButtonUp(0,modifiers);
+        if (s.composition && GetCapture() == s.inputChild && s.inputChild) ReleaseCapture();
+      } else {
+        ui.directionHolds = {};
+        if (s.composition && s.inputChild) SetCapture(s.inputChild);
+        s.combinedPointerDown=true;
+        s.context->ProcessMouseButtonDown(0,modifiers);
+      }
+      return;
+    }
     if(ui.controllerWindow) {
       if(m==WM_KEYDOWN && w==VK_ESCAPE){
         if(ui.learning>=0){ui.learning=-1;ui.modal("controllers");}
@@ -1750,27 +1937,7 @@ void FrontendUiMessage(UINT m, WPARAM w, LPARAM l, HWND source) {
       if (w == VK_F10 && popup) ui.close(); else ui.modal(std::string("menu-") + page);
       return;
     }
-    if (m == WM_KEYDOWN && popup && (w == VK_UP || w == VK_DOWN || w == VK_HOME || w == VK_END)) {
-      Rml::ElementList items; ui.el("game-popup")->QuerySelectorAll(items,"button");
-      items.erase(std::remove_if(items.begin(),items.end(),[](Rml::Element *e){return e->HasAttribute("disabled");}),items.end());
-      if (!items.empty()) {
-        auto it=std::find(items.begin(),items.end(),surface->context->GetFocusElement());
-        int i=it==items.end() ? (w==VK_UP?0:-1) : int(it-items.begin());
-        i=w==VK_HOME?0:w==VK_END?int(items.size())-1:(i+(w==VK_UP?-1:1)+int(items.size()))%int(items.size());
-        items[i]->Focus(true);
-      }
-      return;
-    }
-    if (m == WM_KEYDOWN && popup && (w == VK_LEFT || w == VK_RIGHT)) {
-      constexpr const char *menus[] = {"menu-game", "menu-controllers", "menu-video", "menu-audio", "menu-tools", "menu-help"};
-      int index = 0; while (index < 5 && ui.current != menus[index]) ++index;
-      ui.modal(menus[(index + (w == VK_RIGHT ? 1 : 5)) % 6]); return;
-    }
-    if (m == WM_KEYDOWN && popup && w == VK_RETURN) {
-      auto *focused=surface->context->GetFocusElement();
-      if(focused && focused->GetId().rfind("action-",0)==0 && !focused->HasAttribute("disabled")) focused->Click();
-      return;
-    }
+    if (m == WM_KEYDOWN && popup && ui.handlePopupKey(w)) return;
   }
   if (surface && surface->context && m == WM_KEYDOWN && w == VK_TAB &&
       !surface->ui.current.empty()) {
@@ -1801,9 +1968,22 @@ void FrontendUiMessage(UINT m, WPARAM w, LPARAM l, HWND source) {
     RmlWin32::WindowProcedure(surface->context, surface->ime, surface->window,
                               m, w, l);
 }
+void FrontendUiVideoApplied(jfg::GraphicsApi api, bool recovered) {
+  if (!surface) return;
+  auto& ui = surface->ui;
+  const char* notice = "The requested graphics API was unavailable. The previous renderer is active.";
+  if (recovered) ui.toast(notice);
+  if (ui.combined && ui.current == "video" &&
+      (recovered || ui.overlayVideo.rendering.graphics_api != api)) {
+    ui.overlayVideo.rendering.graphics_api = api;
+    if (recovered) ui.overlayVideoNotice = notice;
+    ui.modal("video");
+  }
+}
 void FrontendUiPanel(const std::string &name) {
   if (surface) {
     if (name.empty()) {
+      if (surface->ui.combined) { surface->ui.overlayBack(); return; }
       if (surface->ui.learning >= 0) {
         surface->ui.learning = -1;
         surface->ui.modal("controllers");
@@ -1812,8 +1992,10 @@ void FrontendUiPanel(const std::string &name) {
     } else if (name == "video" || name == "audio") {
       surface->ui.close();
       surface->ui.action(name);
-    } else
+    } else {
+      if (surface->ui.combined) surface->ui.close();
       surface->ui.modal(name == "game" ? "menu-game" : name);
+    }
   }
 }
 void FrontendUiToggleMute() { if(surface && surface->audio)surface->audio->toggleMute();else if (surface && !surface->live) surface->ui.toggleMute(); }

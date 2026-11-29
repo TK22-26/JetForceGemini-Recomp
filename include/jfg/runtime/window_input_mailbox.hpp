@@ -23,6 +23,10 @@ public:
       down_[static_cast<std::size_t>(button)]=down;
     }
   }
+  bool pending_focus_loss() {
+    const std::lock_guard lock(mutex_);
+    return motion_.focus_lost;
+  }
   void pointer_leave() {const std::lock_guard lock(mutex_);pointer_={};}
   void motion(int x,int y){const std::lock_guard lock(mutex_);motion_.x=std::clamp(motion_.x+std::clamp(x,-4096,4096),-4096,4096);motion_.y=std::clamp(motion_.y+std::clamp(y,-4096,4096),-4096,4096);}
   void wheel(int delta){const std::lock_guard lock(mutex_);motion_.wheel=std::clamp(motion_.wheel+std::clamp(delta,-3840,3840),-3840,3840);}

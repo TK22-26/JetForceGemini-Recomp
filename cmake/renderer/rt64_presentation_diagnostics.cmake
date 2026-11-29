@@ -34,6 +34,58 @@ jfg_result_replace(
 jfg_result_replace(
     "        VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);"
     "        VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);\n        jfg::renderer_result(jfg::GraphicsApi::vulkan, jfg::RendererOperation::resize, static_cast<uint32_t>(res));")
+# The pinned Vulkan copy handles uploads and image-to-image copies. Readback
+# needs a transfer-source swap image and a buffer destination.
+jfg_result_replace([=[        createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;]=] [=[        const bool readbackSupported = (surfaceCapabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+        jfg::vulkan_swapchain_readback_available.store(readbackSupported, std::memory_order_relaxed);
+        if (readbackSupported) createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;]=])
+jfg_result_replace([=[            vkCmdCopyBufferToImage(vk, srcBuffer->vk, dstTexture->vk, toImageLayout(dstTexture->textureLayout), 1, &imageCopy);
+        }
+        else {]=] [=[            vkCmdCopyBufferToImage(vk, srcBuffer->vk, dstTexture->vk, toImageLayout(dstTexture->textureLayout), 1, &imageCopy);
+        }
+        else if ((dstLocation.type == RenderTextureCopyType::PLACED_FOOTPRINT) && (srcLocation.type == RenderTextureCopyType::SUBRESOURCE)) {
+            assert(dstBuffer && srcTexture);
+            const auto &footprint = dstLocation.placedFootprint;
+            const uint32_t block = RenderFormatBlockWidth(footprint.format);
+            const uint32_t rowBlocks = (footprint.rowWidth + block - 1) / block;
+            const uint32_t rows = (footprint.height + block - 1) / block;
+            const uint64_t dstBlock = (uint64_t(dstZ) * rows + dstY / block) * rowBlocks + dstX / block;
+            VkBufferImageCopy copy{};
+            copy.bufferOffset = footprint.offset + dstBlock * RenderFormatSize(footprint.format);
+            copy.bufferRowLength = rowBlocks * block;
+            copy.bufferImageHeight = rows * block;
+            copy.imageSubresource.aspectMask = toAspectFlags(srcTexture->desc.format, srcTexture->desc.flags);
+            copy.imageSubresource.mipLevel = srcLocation.subresource.mipLevel;
+            copy.imageSubresource.baseArrayLayer = srcLocation.subresource.arrayIndex;
+            copy.imageSubresource.layerCount = 1;
+            if (srcBox) {
+                copy.imageOffset = { srcBox->left, srcBox->top, srcBox->front };
+                copy.imageExtent = { uint32_t(srcBox->right - srcBox->left), uint32_t(srcBox->bottom - srcBox->top), uint32_t(srcBox->back - srcBox->front) };
+            }
+            else {
+                const auto mip = srcLocation.subresource.mipLevel;
+                copy.imageExtent = { std::max(1U, uint32_t(srcTexture->desc.width) >> mip),
+                    std::max(1U, uint32_t(srcTexture->desc.height) >> mip), std::max(1U, uint32_t(srcTexture->desc.depth) >> mip) };
+            }
+            vkCmdCopyImageToBuffer(vk, srcTexture->vk, toImageLayout(srcTexture->textureLayout), dstBuffer->vk, 1, &copy);
+        }
+        else {]=])
+jfg_result_replace([=[        return data;
+    }
+
+    void VulkanBuffer::unmap]=] [=[        if (readRange && readRange->end > readRange->begin) {
+            const VkResult result = vmaInvalidateAllocation(device->allocator, allocation,
+                readRange->begin, readRange->end - readRange->begin);
+            if (result != VK_SUCCESS) {
+                vmaUnmapMemory(device->allocator, allocation);
+                return nullptr;
+            }
+        }
+        return data;
+    }
+
+    void VulkanBuffer::unmap]=])
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated/rt64/plume_vulkan.cpp")
 file(WRITE "${generated}" "#include \"jfg/renderer/renderer_diagnostics.hpp\"\n${contents}")
 get_target_property(units plume SOURCES)

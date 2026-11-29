@@ -1,0 +1,130 @@
+{
+  "region": "NTSC-U",
+  "observation": "SDK task start, kernel event posting, and game callback entry on a physical N64",
+  "clock_count_hz": 46875000,
+  "rcp_hz": 62500000,
+  "events": 6131,
+  "frames": 1558,
+  "usb_reads": 1041,
+  "usb_errors": 0,
+  "dropped_events": 0,
+  "missing_published_events": 0,
+  "hashes_of_private_capture": {
+    "events.csv": "0b66bd616bd30dee1f3306220747bcc686608f485502df06d4ef35681c6d9128",
+    "frames.csv": "a7e3acfcd4bce774a8be2976d954bdf2d3eb9b86ad4addace767869f51dcae8f",
+    "snapshots.gz": "de0bdf07bb029f829a62d1cc566b8c41ee755ce57794b319cc3fd7f5ed6fc630",
+    "result.json": "1029a73e8343e9d66180b32d323339964e1014aaf87b2b874d022aea9db24c40"
+  },
+  "scenes": [
+    {
+      "scene": "swamp",
+      "room": 118,
+      "first_stage": 12,
+      "last_stage": 175,
+      "complete_updates": 164,
+      "successive_vi_counter_difference": 4,
+      "medians": {
+        "period_ms": 66.86,
+        "final_dp_ms": 48.8488,
+        "dispatch_ms": 0.0506,
+        "graphics_ms": 45.51,
+        "graphics_clock": 2851086.0,
+        "graphics_buffer": 1969112.0,
+        "graphics_pipe": 2842771.5,
+        "graphics_tmem": 292269.0,
+        "main_ms": 44.5947,
+        "main_clock": 2792550.0,
+        "main_buffer": 1966041.5,
+        "main_pipe": 2789856.0,
+        "main_tmem": 292269.0,
+        "post_ms": 0.9161,
+        "post_clock": 58213.0,
+        "post_buffer": 3167.5,
+        "post_pipe": 52832.5,
+        "post_tmem": 0.0,
+        "audio_ms": 4.508,
+        "audio_clock": 287951.5,
+        "audio_buffer": 0.0,
+        "audio_pipe": 148066.5,
+        "audio_tmem": 0.0,
+        "raw": 1524.5,
+        "segments": 3.0,
+        "dps": 2.0
+      },
+      "interval": "previous game sync return through the sync return at this stage"
+    },
+    {
+      "scene": "character",
+      "room": 118,
+      "first_stage": 700,
+      "last_stage": 1511,
+      "complete_updates": 812,
+      "successive_vi_counter_difference": 2,
+      "medians": {
+        "period_ms": 33.43,
+        "final_dp_ms": 26.412,
+        "dispatch_ms": 0.0174,
+        "graphics_ms": 22.9906,
+        "graphics_clock": 1438944.0,
+        "graphics_buffer": 1262774.5,
+        "graphics_pipe": 1434088.5,
+        "graphics_tmem": 69936.0,
+        "main_ms": 22.9906,
+        "main_clock": 1438944.0,
+        "main_buffer": 1262774.5,
+        "main_pipe": 1434088.5,
+        "main_tmem": 69936.0,
+        "post_ms": 0.0,
+        "post_clock": 0.0,
+        "post_buffer": 0.0,
+        "post_pipe": 0.0,
+        "post_tmem": 0.0,
+        "audio_ms": 3.4751,
+        "audio_clock": 222237.0,
+        "audio_buffer": 0.0,
+        "audio_pipe": 0.0,
+        "audio_tmem": 0.0,
+        "raw": 346.0,
+        "segments": 1.0,
+        "dps": 1.0
+      },
+      "interval": "previous game sync return through the sync return at this stage"
+    }
+  ],
+  "goldwood_room_47_control": {
+    "recomp": "previous original-microcode checkpoint build, Original presentation, reference guest clock",
+    "executable_sha256": "ec3ff2b6fbeeea93c88f7f075a1f4593e038cbc0308f45d93356d824e9a8bcf4",
+    "setup_replay_sha256": "22415c4cd5cd76eaf82dd81d8a08ac2420f0dbd9b9c8d4cef87773ab78454a2b",
+    "input_during_measurement": {
+      "stick": [
+        -1,
+        75
+      ],
+      "buttons": 0
+    },
+    "n64": {
+      "updates": 37,
+      "vi_interval_counts": {
+        "3": 36
+      },
+      "distance_in_1_5s": 364.4881854777022,
+      "final_dp_callback_ms": 42.16004266666667
+    },
+    "recomp_result": {
+      "updates": 37,
+      "vi_interval_counts": {
+        "3": 36
+      },
+      "distance_in_1_5s_wall": 364.5484833374791,
+      "distance_in_1_5s_guest": 364.5078561170367,
+      "final_dp_callback_ms": 30.420746666666666,
+      "final_dp_kernel_ms": 30.40843733333333
+    },
+    "starting_xz_difference": 2.4182757451295696,
+    "mean_xz_difference_over_31_points": 0.9361583728103917,
+    "physical_origin_replay_rejected": {
+      "start_xz_difference": 861.64046,
+      "reason": "Controller recording began with Juno already inside the room. The copied save starts Juno at the room entrance."
+    }
+  }
+}

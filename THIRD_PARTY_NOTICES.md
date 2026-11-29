@@ -12,6 +12,11 @@ links RmlUi and FreeType, fetched at the revisions in `launcher/ui/CMakeLists.tx
 Their retained notices are indexed in [launcher notices](launcher/ui/THIRD-PARTY.txt)
 and [notice provenance](launcher/ui/licenses/provenance.json).
 
+The Windows x64 NTSC-U build from ROM links CEN64 RSP code from upstream
+revision `e0641c8452a3ae8edcd2bf4e46794bb4eaafc076`. Its BSD three-clause
+notice is retained in [the CEN64 license](patches/cen64/LICENSE.upstream).
+Include this notice with any binary built with `JFG_CEN64_SOURCE_DIR`.
+
 Other external repositories are cloned locally under the ignored `tools/`
 directory at commits recorded in `dependencies.lock.json`. These local build
 and research dependencies are distinct from the components bundled in the

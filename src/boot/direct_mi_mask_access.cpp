@@ -9,7 +9,10 @@ void jfg_mmio_mask_write32(std::uint8_t*,void*,std::uint64_t,std::uint32_t);
 }
 namespace jfg::boot::direct_mi_mask_detail {
 #pragma warning(push, 0)
+// The generated C body declares the same timing helpers as the ordinary guest code.
+extern "C" {
 #include JFG_DIRECT_MI_MASK_ACCESS_BODY
+}
 #pragma warning(pop)
 }
 namespace jfg::boot {

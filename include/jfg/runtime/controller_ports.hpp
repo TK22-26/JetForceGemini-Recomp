@@ -31,6 +31,30 @@ struct ControllerPortSample {
   std::int8_t x = 0, y = 0;
   bool connected = false;
 };
+
+// The SDK reads a periodic level. Preserve a newly pressed button observed at
+// submission even if the player released it before the fresh host read.
+constexpr std::uint16_t buttons_at_controller_read(std::uint16_t submitted,
+    std::uint16_t current, std::uint16_t last_delivered) noexcept {
+  return static_cast<std::uint16_t>(current | (submitted & ~last_delivered));
+}
+
+// The launcher reads physical Back and Start before either game profile maps them.
+// Keep both out of the guest packet until the chord is fully released.
+class LauncherMenuChord {
+public:
+  void filter(StandardControllerSample& sample) noexcept {
+    auto& back = sample.buttons[4];
+    auto& start = sample.buttons[6];
+    if (back && start) held_ = true;
+    if (!back && !start) held_ = false;
+    if (held_) back = start = false;
+  }
+
+private:
+  bool held_ = false;
+};
+
 // Physical input remains neutral until all players release controls after a
 // menu or focus change. Connectivity is independent of input capture.
 class ControllerInputGate {

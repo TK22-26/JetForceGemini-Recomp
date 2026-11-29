@@ -21,6 +21,7 @@
 #include "video_settings_dialog.hpp"
 #include "video_settings_protocol.hpp"
 #include "storage_settings.hpp"
+#include "../../include/jfg/runtime/original_bug_fixes.hpp"
 #include "window_chrome.hpp"
 #ifdef JFG_RML_UI
 #include "native_ui.hpp"
@@ -66,6 +67,7 @@ struct App {
   bool playing = false, setting = false, fullscreen = false, closing = false,
        mods = false, pauseInactive = false, manualPause = false;
   bool stopRequested = false, initializing = true, videoDialogOpen = false;
+  std::uint32_t latestVideoRequest = 0;
   ULONGLONG startedAt = 0;
   UINT dpi = 96;
   WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
@@ -429,22 +431,51 @@ void persist() {
                                     std::to_wstring(r.bottom - r.top) + L" " +
                                     (app.fullscreen ? L"1" : L"0"));
 }
+bool applyOriginalBugFixes(bool enabled) {
+  if (!write(jfg::original_bug_fixes_file, wide(std::string(jfg::serialize_original_bug_fixes(enabled)))))
+    return false;
+  if (app.render && IsWindow(app.render))
+    PostMessageW(app.render, jfg::original_bug_fixes_message, enabled, reinterpret_cast<LPARAM>(app.window));
+  return true;
+}
+
 bool applyVideo(const jfg::frontend::VideoDialogSettings &settings,
                 std::wstring &error) {
+  const bool liveRenderer = app.render && IsWindow(app.render) &&
+      GetPropW(app.render, jfg::live_video::capability);
+  auto persisted = settings.rendering;
+  if (liveRenderer) {
+    // Keep the last accepted API on disk until the device opens. A failed
+    // or interrupted switch must leave a bootable profile for the next Play.
+    const auto saved = jfg::load_video_settings(app.profile / L"video.ini");
+    if (!saved) { error = L"Could not read the saved video settings."; return false; }
+    persisted.graphics_api = saved->graphics_api;
+  }
   if (!write(L"shadows.ini",wide(jfg::serialize_shadow_quality(settings.shadows))) ||
       !write(L"game-settings.ini",wide(jfg::serialize_actor_lod(settings.actor_lod))) ||
       !write(L"video.ini",
-             wide(jfg::serialize_video_settings(settings.rendering))) ||
+             wide(jfg::serialize_video_settings(persisted))) ||
       !write(L"frontend-pause-inactive.txt",
              settings.pause_inactive ? L"1" : L"0")) {
     error = L"Could not save video settings. Check access to your save folder.";
     return false;
   }
+  if (liveRenderer) {
+    const auto request = jfg::live_video::pack(settings.rendering, (app.latestVideoRequest >> 17) + 1U);
+    if (!PostMessageW(app.render, jfg::live_video::request_message, request, reinterpret_cast<LPARAM>(app.window))) {
+      error = L"The game closed before it received the video change.";
+      return false;
+    }
+    app.latestVideoRequest = request;
+  }
   if(app.render && IsWindow(app.render)) {
     PostMessageW(app.render, WM_APP+26, settings.rendering.fog_percent, reinterpret_cast<LPARAM>(app.window));
     PostMessageW(app.render, WM_APP+27,settings.actor_lod==jfg::ActorLod::high?1U:0U,reinterpret_cast<LPARAM>(app.window));
+    PostMessageW(app.render, WM_APP+29,settings.rendering.weapon_shortcuts,reinterpret_cast<LPARAM>(app.window));
     PostMessageW(app.render, WM_APP+28,settings.shadows==jfg::ShadowQuality::enhanced?1U:0U,reinterpret_cast<LPARAM>(app.window));
   }
+  if (app.render && IsWindow(app.render) && !liveRenderer)
+    error = L"This older game build applies renderer changes on the next launch.";
   app.pauseInactive = settings.pause_inactive;
   if (app.fullscreen != settings.fullscreen)
     fullscreen();
@@ -645,7 +676,7 @@ LRESULT CALLBACK shieldProcedure(HWND window, UINT m, WPARAM w, LPARAM l) {
     syncUiCapture();
     return 0;
   }
-  if ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_KEYDOWN ||
+  if ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_CAPTURECHANGED || m == WM_CANCELMODE || m == WM_KEYDOWN ||
       m == WM_KEYUP || m == WM_CHAR || m == WM_SYSKEYDOWN || m == WM_SYSKEYUP) {
     if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_MOUSEWHEEL &&
         m != WM_MOUSEHWHEEL) {
@@ -666,14 +697,44 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
   if(message==WM_APP+22) {HWND tool=reinterpret_cast<HWND>(wparam);if(IsWindow(tool)&&GetPropW(tool,L"JfgLiveModal")&&std::find(app.liveModals.begin(),app.liveModals.end(),tool)==app.liveModals.end())app.liveModals.push_back(tool);return 0;}
   if(message==WM_APP+23) {PostMessageW(window,WM_COMMAND,Inventory,0);return 0;}
   if(message==jfg::frontend::kStorageState)
-    return (app.portable?1:0)|(app.session.running()?2:0)|(app.customProfile?4:0);
+    return (app.portable?1:0)|(app.session.running()?2:0)|(app.customProfile?4:0) |
+        (jfg::load_original_bug_fixes(app.profile).value_or(true) ? 0U : jfg::frontend::kOriginalBugFixesOff);
+  if (message == jfg::live_video::applied_message || message == jfg::live_video::restored_message) {
+    if (!app.render || reinterpret_cast<HWND>(lparam) != app.render ||
+        !IsWindow(app.render) || wparam != app.latestVideoRequest) return 0;
+    const auto raw = reinterpret_cast<UINT_PTR>(GetPropW(app.render, jfg::live_video::applied));
+    const auto applied = jfg::live_video::unpack(raw);
+    const auto requested = jfg::live_video::unpack(wparam);
+    if (!requested || !applied || (raw >> 17) != (wparam >> 17)) return 0;
+    auto saved = jfg::load_video_settings(app.profile / L"video.ini");
+    if (saved && saved->graphics_api != applied->graphics_api) {
+      saved->graphics_api = applied->graphics_api;
+      if (!write(L"video.ini", wide(jfg::serialize_video_settings(*saved)))) {
+        status(L"The video change is active, but its graphics API could not be saved.");
+      }
+    }
+    if (message == jfg::live_video::restored_message) {
+      status(L"The requested graphics API was unavailable. The previous renderer is active.");
+    }
+#ifdef JFG_RML_UI
+    FrontendUiVideoApplied(applied->graphics_api, message == jfg::live_video::restored_message);
+#endif
+    return 1;
+  }
   if(message==jfg::frontend::kVideoState)
-    return (app.fullscreen?1:0)|(app.pauseInactive?2:0)|((app.render&&IsWindow(app.render))?4:0);
+    return (app.fullscreen?1:0)|(app.pauseInactive?2:0)|((app.render&&IsWindow(app.render))?4:0)|
+      ((app.render&&GetPropW(app.render,jfg::live_video::capability))?8:0);
   if(message==WM_COPYDATA) {
     const auto* packet=reinterpret_cast<const COPYDATASTRUCT*>(lparam);
     HWND sender=reinterpret_cast<HWND>(wparam);DWORD pid=0;GetWindowThreadProcessId(sender,&pid);
-    if(app.settingsDialogOpen && app.dialog.running() && pid==GetProcessId(app.dialog.handle) &&
-       GetWindow(sender,GW_OWNER)==window && packet && packet->dwData==jfg::frontend::kStorageApply &&
+    const bool settingsSender = app.settingsDialogOpen && app.dialog.running() &&
+        pid == GetProcessId(app.dialog.handle) && GetWindow(sender, GW_OWNER) == window;
+    if (settingsSender && packet && packet->dwData == jfg::frontend::kOriginalBugFixesApply &&
+        packet->cbData == sizeof(std::uint32_t) && packet->lpData) {
+      const auto value = *static_cast<const std::uint32_t*>(packet->lpData);
+      return value <= 1 && applyOriginalBugFixes(value != 0);
+    }
+    if(settingsSender && packet && packet->dwData==jfg::frontend::kStorageApply &&
        packet->cbData==sizeof(jfg::frontend::StorageRequest) && packet->lpData) {
       const auto request=*static_cast<const jfg::frontend::StorageRequest*>(packet->lpData);
       if(request.directory[0]==0 || request.directory[32767]!=0 || app.session.running() || app.customProfile)return 0;
@@ -705,7 +766,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
     const auto request=*static_cast<const jfg::frontend::VideoRequest*>(packet->lpData);
     if(!jfg::frontend::valid_video_request(request))return 0;
     jfg::frontend::VideoDialogSettings settings;
-    settings.rendering={static_cast<jfg::FrameRateMode>(request.mode),request.fps,request.vsync!=0,static_cast<jfg::BlurMode>(request.blur),request.fog_percent,static_cast<jfg::GraphicsApi>(request.graphics_api)};
+    settings.rendering={static_cast<jfg::FrameRateMode>(request.mode),request.fps,request.vsync!=0,static_cast<jfg::BlurMode>(request.blur),request.fog_percent,static_cast<jfg::GraphicsApi>(request.graphics_api),request.weapon_shortcuts!=0};
     settings.actor_lod=request.actor_lod?jfg::ActorLod::high:jfg::ActorLod::original;
     settings.shadows=request.shadows?jfg::ShadowQuality::enhanced:jfg::ShadowQuality::original;
     settings.fullscreen=request.fullscreen!=0;settings.window_size=request.window_size;settings.pause_inactive=request.pause_inactive!=0;
@@ -777,10 +838,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
     app.shield =
         CreateWindowExW(0, shieldClass.lpszClassName, L"", WS_CHILD, 0, 0, 1, 1,
                         window, nullptr, shieldClass.hInstance, nullptr);
-    if (!FrontendUiInit(window, app.profile, uiAction, "", app.previewUpdate))
+    if (!FrontendUiInit(window, app.profile, uiAction, "", app.previewUpdate, applyVideo, applyOriginalBugFixes))
       return -1;
     FrontendUiInputChild(app.shield);
     app.uiReady = true;
+    SetPropW(window, L"JfgControllerMenuShortcut", reinterpret_cast<HANDLE>(1));
     SetTimer(window, 2, 16, nullptr);
 #endif
     launch(app.session, L"init", window);
@@ -872,10 +934,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
   case WM_TIMER: {
 #ifdef JFG_RML_UI
     if (wparam == 2) {
-      syncUiCapture();
       FrontendUiFrame({app.render && IsWindow(app.render),
                        app.session.running(), app.fullscreen, app.mods,
                        text(app.rom), text(app.runtime), app.lastStatus, app.pauseInactive});
+      syncUiCapture();
       return 0;
     }
 #endif
@@ -898,6 +960,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
       const bool startAfterInit = app.initializing && app.quickPlay && exitCode == 0;
       app.quickPlay = false;
       app.session.release();
+      app.latestVideoRequest = 0;
       app.render = nullptr;
       app.playing = false;
       app.manualPause = false;
@@ -1111,6 +1174,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
 #endif
 #ifdef JFG_RML_UI
     KillTimer(window, 2);
+    RemovePropW(window, L"JfgControllerMenuShortcut");
     app.uiReady = false;
     FrontendUiShutdown();
 #endif

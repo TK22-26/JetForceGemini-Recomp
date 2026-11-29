@@ -29,6 +29,9 @@ struct MmioTrace final {
   bool native_rom_completion = false;
   std::uint64_t guest_count = 0U;
   std::uint64_t vi_next = 0U;
+  std::uint64_t vi_visible_at = UINT64_MAX;
+  bool observe_visible_fields = false;
+  bool visible_field_sampled = false;
   std::uint64_t execution_io_revision = 0U;
   // vi_next is only the dispatch cache; the VI device owns scan phase.
   jfg::boot::ViDeviceClock vi_clock;
@@ -40,6 +43,7 @@ struct MmioTrace final {
   jfg::boot::OriginalTimingAiDma ai_dma;
   std::uint64_t persisted_flash_mutations = 0;
   std::optional<std::uint64_t> sp_launch, sp_deadline, dp_deadline;
+  std::optional<std::uint64_t> sp_yield_request;
   std::span<std::uint8_t> device_rdram;
   std::span<const std::uint8_t> device_rom;
   const char *device_error = nullptr;
@@ -73,6 +77,16 @@ struct MmioTrace final {
   // page is single-stepping on our behalf; a trap-flag exception on any
   // other thread (debugger, GPU driver) must be left alone.
   std::uint32_t pending_thread = 0U;
+  // In-place traps (default): the pages stay PAGE_NOACCESS and the device
+  // registers live here; decodable moves complete without a single step or a
+  // protection change. False restores the guard-page mechanism (diagnostic).
+  bool inplace_traps = false;
+  std::array<std::array<std::uint8_t, kMmioPageSize>, kMmioHostOffsets.size()> registers{};
+  std::uint64_t inplace_accesses = 0U, stepped_accesses = 0U;
+  // Generated OS routines complete device accesses without an exception
+  // (jfg_io_access). JFG_DIAGNOSTIC_MMIO_DIRECT=0 disables it (diagnostic).
+  bool direct_io = false;
+  std::uint64_t direct_io_accesses = 0U;
   std::uint64_t accesses = 0U;
   std::uint64_t unsupported_accesses = 0U;
   std::uint64_t ai_register_writes = 0U;

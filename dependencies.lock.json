@@ -34,6 +34,14 @@
       }
     },
     {
+      "id": "cen64",
+      "url": "https://github.com/n64dev/cen64.git",
+      "commit": "e0641c8452a3ae8edcd2bf4e46794bb4eaafc076",
+      "license": "BSD-3-Clause",
+      "use": "ntsc-u-rsp-timing",
+      "recursive_submodules": {}
+    },
+    {
       "id": "n64modernruntime",
       "url": "https://github.com/N64Recomp/N64ModernRuntime.git",
       "commit": "589bbf018a3e6d3646ddf7de1e7919f1b7e99bb1",

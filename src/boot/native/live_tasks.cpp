@@ -1,5 +1,8 @@
 #include "runtime_services.hpp"
 #include "gameplay_scopes.hpp"
+#include "jfg/renderer/live_video.hpp"
+#include "jfg/renderer/presentation_policy.hpp"
+#include "jfg/renderer/frame_diagnostics_state.hpp"
 namespace jfg::boot::native::detail {
 #if defined(JFG_PHASE8_LIVE_RUNTIME)
 bool configure_live_vi_mode(State &state, hle::GuestMemory &memory,
@@ -574,9 +577,13 @@ bool execute_live_audio_task(State &state, hle::GuestMemory &memory) {
   const jfg::AudioRspProgramReport report =
       generated_program->execute(task, live_memory);
   if (capture_task && !write_fixture("after.bin", state.rdram, kRdramSize)) return false;
+  // The generated audio program owns both original overlay permutations. The
+  // second has not been observed in qualification captures; running it is the
+  // hardware behavior, so record it instead of ending Play (AUDIT-20261124 C5).
   if (report.exit_reason != jfg::AudioRspExitReason::broke ||
       !report.parse_complete ||
-      report.selected_variant != jfg::AudioProgramVariant::primary ||
+      (report.selected_variant != jfg::AudioProgramVariant::primary &&
+       report.selected_variant != jfg::AudioProgramVariant::secondary) ||
       report.unsupported_command_count != 0U ||
       report.parsed_command_count !=
           commands.size() / jfg::kAudioCommandAlignmentBytes ||
@@ -584,11 +591,133 @@ bool execute_live_audio_task(State &state, hle::GuestMemory &memory) {
       report.region_write_operation_count != live_memory.write_operations() ||
       report.region_bytes_written != live_memory.written_bytes())
     return false;
+  if (report.selected_variant == jfg::AudioProgramVariant::secondary) {
+    static bool reported = false;
+    if (!reported) {
+      reported = true;
+      jfg::support_event("failure=audio/secondary-overlay-variant");
+    }
+  }
   ++state.decoded_audio_tasks;
   return true;
 }
 
 #if defined(_WIN32)
+static std::unique_ptr<jfg::Rt64Shell> create_video_device(State& state,
+    const jfg::VideoSettings& settings, jfg::Rt64ShellError& error) {
+  // RT64 prints adapter information at every setup. The child process owns a
+  // structured stdout protocol for its final Play result, including after a
+  // live device switch or recovery. Keep setup output inside this boundary.
+  std::fflush(stdout);
+  const int saved_stdout = _dup(_fileno(stdout));
+  HANDLE null_handle = CreateFileW(
+      L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  const int null_stdout =
+      null_handle == INVALID_HANDLE_VALUE
+          ? -1
+          : _open_osfhandle(reinterpret_cast<std::intptr_t>(null_handle),
+                            _O_WRONLY);
+  if (null_stdout < 0 && null_handle != INVALID_HANDLE_VALUE)
+    CloseHandle(null_handle);
+  if (saved_stdout < 0 || null_stdout < 0 ||
+      _dup2(null_stdout, _fileno(stdout)) != 0) {
+    if (saved_stdout >= 0)
+      _close(saved_stdout);
+    if (null_stdout >= 0)
+      _close(null_stdout);
+    error = jfg::Rt64ShellError::renderer_exception;
+    return {};
+  }
+  auto shell = jfg::Rt64Shell::create(
+      {state.video_window->get(), state.video_window->thread_id(),
+       std::span<const std::byte>(
+           reinterpret_cast<const std::byte *>(state.rom),
+           jfg::kRt64RequiredHeaderBytes),
+       state.rt64_rdram, &state.rt64_vi, false,
+       // Software overlays read and modify completed color pixels.
+       // RT64 already completes its RAM readback before DP completion.
+       jfg::Rt64MemoryLayout::host_word_swapped, true, true,
+       settings.mode == jfg::FrameRateMode::custom ? settings.fps : 0U,
+       settings.mode == jfg::FrameRateMode::unlimited, settings.vsync,kRendererGameLayout,settings.graphics_api},
+      error);
+  std::fflush(stdout);
+  (void)_dup2(saved_stdout, _fileno(stdout));
+  _close(null_stdout);
+  _close(saved_stdout);
+  return shell;
+}
+
+static void publish_active_video(State& state, unsigned sequence) {
+  const HWND window = state.video_window->get();
+  SetPropW(window, jfg::live_video::applied, reinterpret_cast<HANDLE>(
+      static_cast<UINT_PTR>(jfg::live_video::pack(state.active_video, sequence))));
+  SetPropW(window, jfg::live_video::backend, reinterpret_cast<HANDLE>(
+      static_cast<UINT_PTR>(state.rt64_shell->active_graphics_api())));
+}
+
+void service_live_video(State& state) {
+  if (!state.video_window || !state.rt64_shell || !state.pending_graphics_tasks.empty()) return;
+  const auto request = state.video_window->video_request.exchange(0, std::memory_order_acq_rel);
+  if (!request) return;
+  auto next = *jfg::live_video::unpack(request);
+  const auto& previous = state.active_video;
+  const auto working_api = state.rt64_shell->active_graphics_api();
+  auto reply = jfg::live_video::applied_message;
+  // Automatic delegates device selection to RT64, including its driver rules.
+  if (previous.graphics_api != next.graphics_api && next.graphics_api != working_api) {
+    // No staged SP/DP work can outlive its device. Keep the completed private
+    // image (including CPU overlays) and leave the guest, VI and mixer intact.
+    // Device shutdown cancels presentation work that needs a future VI and
+    // joins its workers. SP/DP writeback is already complete at this boundary.
+    const auto snapshot = state.rt64_shell->copy_private_rdram_snapshot(
+        state.rt64_rdram, jfg::Rt64MemoryLayout::host_word_swapped);
+    if (snapshot != jfg::Rt64ShellError::none)
+      fail_closed_dispatch(state, "renderer", "live-video-snapshot", 0);
+    state.rt64_shell.reset();
+    state.graphics_snapshot_pool.clear();
+    jfg::Rt64ShellError error{};
+    state.rt64_shell = create_video_device(state, next, error);
+    if (!state.rt64_shell) {
+      jfg::support_event("live_video=requested-device-unavailable");
+      // Recreate the proven device explicitly, even when its saved preference
+      // was Automatic. Apply the other requested options on that device.
+      next.graphics_api = working_api;
+      state.rt64_shell = create_video_device(state, next, error);
+      if (!state.rt64_shell) {
+        state.last_rt64_error = error;
+        fail_closed_dispatch(state, "renderer", "live-video-device-recovery", 0);
+      }
+      next.graphics_api = previous.graphics_api;
+      reply = jfg::live_video::restored_message;
+    }
+    jfg::device_field_queue().observe(0, jfg::frame_clock_us());
+    state.graphics_frame_ready = false;
+    // Device setup may take several wall-clock fields. Resume host pacing at
+    // the retained guest time instead of rapidly presenting overdue fields.
+    state.original_os_host_anchor_ready = false;
+    state.host_frame_deadline_initialized = false;
+    state.host_frame_start_initialized = false;
+  } else {
+    state.rt64_shell->set_presentation(previous, next);
+  }
+  if (!state.presentation_identity_enabled && next.mode != jfg::FrameRateMode::original) {
+    // Guest addresses can be recycled while the Original renderer is active.
+    // Start the new interpolation history with current actor lifetimes.
+    state.presentation_identities = jfg::PresentationIdentityTracker(kRendererGameLayout);
+    for (auto& queue : state.reticle_queues) queue.clear();
+  }
+  state.presentation_identity_enabled = next.mode != jfg::FrameRateMode::original;
+  state.present_at_device_field = next.mode == jfg::FrameRateMode::custom;
+  jfg::configure_native_blur(next.blur);
+  state.active_video = next;
+  publish_active_video(state, request >> 17);
+  state.gameplay_trace.event("live-video", {state.vi_retraces, request,
+      unsigned(state.rt64_shell->active_graphics_api()), reply});
+  HWND window = state.video_window->get();
+  PostMessageW(GetAncestor(window, GA_ROOT), reply, request, reinterpret_cast<LPARAM>(window));
+}
+
 bool initialize_live_renderer(State &state, LiveRt64Window &window) {
   if (state.rdram == nullptr || state.rom == nullptr ||
       state.rom_size < jfg::kRt64RequiredHeaderBytes ||
@@ -610,35 +739,19 @@ bool initialize_live_renderer(State &state, LiveRt64Window &window) {
   state.rt64_vi.x_scale = 0x00000200U;
   state.rt64_vi.y_scale = 0x00000400U;
   jfg::Rt64ShellError error = jfg::Rt64ShellError::none;
-  const int saved_stdout = _dup(_fileno(stdout));
-  HANDLE null_handle = CreateFileW(
-      L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  const int null_stdout =
-      null_handle == INVALID_HANDLE_VALUE
-          ? -1
-          : _open_osfhandle(reinterpret_cast<std::intptr_t>(null_handle),
-                            _O_WRONLY);
-  if (null_stdout < 0 && null_handle != INVALID_HANDLE_VALUE)
-    CloseHandle(null_handle);
-  if (saved_stdout < 0 || null_stdout < 0 ||
-      _dup2(null_stdout, _fileno(stdout)) != 0) {
-    if (saved_stdout >= 0)
-      _close(saved_stdout);
-    if (null_stdout >= 0)
-      _close(null_stdout);
-    return false;
-  }
-  const auto video_settings = []() -> std::optional<jfg::VideoSettings> {
+  const auto video_settings = [&state]() -> std::optional<jfg::VideoSettings> {
     wchar_t* config_path = nullptr;
     std::size_t size = 0;
     (void)_wdupenv_s(&config_path, &size, L"JFG_VIDEO_CONFIG");
     const auto profile=config_path?std::filesystem::path(config_path).parent_path():std::filesystem::path{};
+    state.original_bug_fixes = jfg::load_original_bug_fixes(profile).value_or(true);
+    jfg::original_bug_fixes_requested.store(state.original_bug_fixes);
     jfg::configure_actor_lod(jfg::load_actor_lod(profile).value_or(jfg::ActorLod::original));
     jfg::configure_shadow_quality(jfg::load_shadow_quality(profile).value_or(jfg::ShadowQuality::original));
     auto settings = jfg::load_video_settings(config_path == nullptr ? std::filesystem::path{} : std::filesystem::path(config_path));
     std::free(config_path);
     if (!settings) return std::nullopt;
+    jfg::show_controller_weapon_shortcuts.store(settings->weapon_shortcuts);
     char* text = nullptr;
     (void)_dupenv_s(&text, &size, "JFG_EXPERIMENTAL_RENDER_FPS");
     if (text != nullptr) {
@@ -664,32 +777,19 @@ bool initialize_live_renderer(State &state, LiveRt64Window &window) {
   }();
   state.presentation_identity_enabled = video_settings &&
       video_settings->mode != jfg::FrameRateMode::original;
+  state.present_at_device_field = video_settings &&
+      video_settings->mode == jfg::FrameRateMode::custom;
   if (!video_settings) {
     jfg::support_event("renderer_setup=invalid-config");
-    (void)_dup2(saved_stdout, _fileno(stdout));
-    _close(null_stdout);
-    _close(saved_stdout);
     std::fprintf(stderr, "Invalid video settings. Check frame rate, VSync and graphics API in JFG_VIDEO_CONFIG.\n");
     return false;
   }
   jfg::configure_native_blur(video_settings->blur);
   jfg::configure_fog_strength(video_settings->fog_percent);
-  state.rt64_shell = jfg::Rt64Shell::create(
-      {window.get(), window.thread_id(),
-       std::span<const std::byte>(
-           reinterpret_cast<const std::byte *>(state.rom),
-           jfg::kRt64RequiredHeaderBytes),
-       state.rt64_rdram, &state.rt64_vi, false,
-       // Software overlays read and modify completed color pixels.
-       // RT64 already completes its RAM readback before DP completion.
-       jfg::Rt64MemoryLayout::host_word_swapped, true, true,
-       video_settings->mode == jfg::FrameRateMode::custom ? video_settings->fps : 0U,
-       video_settings->mode == jfg::FrameRateMode::unlimited, video_settings->vsync,kRendererGameLayout,video_settings->graphics_api},
-      error);
-  std::fflush(stdout);
-  (void)_dup2(saved_stdout, _fileno(stdout));
-  _close(null_stdout);
-  _close(saved_stdout);
+  state.video_window = &window;
+  state.active_video = *video_settings;
+  state.rt64_shell = create_video_device(state, *video_settings, error);
+  if (state.rt64_shell) publish_active_video(state, 0);
   state.last_rt64_error = error;
   return state.rt64_shell != nullptr && error == jfg::Rt64ShellError::none;
 }
@@ -731,19 +831,25 @@ bool execute_live_graphics_task(State &state, hle::GuestMemory &memory) {
     return false;
   const auto prepare_start = state.diagnostic_function_profile ? std::chrono::steady_clock::now()
       : std::chrono::steady_clock::time_point{};
-  std::vector<std::byte> snapshot;
+  std::shared_ptr<std::vector<std::byte>> snapshot;
   std::uint64_t base_generation = 0U;
   std::vector<jfg::Rt64RdramRange> prior_overlay_dirty;
   bool overlays_initialized = false;
-  if (!state.graphics_snapshot_pool.empty()) {
-    auto cached = std::move(state.graphics_snapshot_pool.back());
-    state.graphics_snapshot_pool.pop_back();
-    snapshot = std::move(cached.rdram);
-    base_generation = cached.renderer_generation;
-    prior_overlay_dirty = std::move(cached.overlay_dirty);
-    overlays_initialized = cached.overlays_initialized;
+  // A suspended RSP task can outlive renderer submission. Recycle only
+  // images whose last reader has released its reference, with their own
+  // generation and overlay ranges for RT64's delta update.
+  auto& pool = state.graphics_snapshot_pool;
+  const auto available = std::find_if(pool.rbegin(), pool.rend(),
+      [](const GraphicsSnapshotCache& cached) { return cached.rdram.use_count() == 1; });
+  if (available != pool.rend()) {
+    snapshot = std::move(available->rdram);
+    base_generation = available->renderer_generation;
+    prior_overlay_dirty = std::move(available->overlay_dirty);
+    overlays_initialized = available->overlays_initialized;
+    pool.erase(std::prev(available.base()));
+  } else {
+    snapshot = std::make_shared<std::vector<std::byte>>(jfg::kRt64RequiredRdramBytes);
   }
-  snapshot.resize(jfg::kRt64RequiredRdramBytes);
   PendingLiveGraphicsTask pending{
       {ucode_address, ucode_data_address, command_address, state.vi_retraces},
       state.last_graphics_descriptor, std::move(snapshot)};
@@ -756,16 +862,16 @@ bool execute_live_graphics_task(State &state, hle::GuestMemory &memory) {
   }
 
   jfg::copy_changed_snapshot_bytes(std::span(reinterpret_cast<const std::byte *>(state.rdram), kRdramSize),
-      std::span(pending.rdram).first(kRdramSize), [&](std::size_t begin, std::size_t count) {
+      std::span(*pending.rdram).first(kRdramSize), [&](std::size_t begin, std::size_t count) {
         pending.changed.push_back({begin, begin + count});
       });
   const auto prepare_copy_done = state.diagnostic_function_profile ? std::chrono::steady_clock::now()
       : std::chrono::steady_clock::time_point{};
   if (!materialize_live_graphics_overlays(
-          state, pending.rdram, command_address, command_size, &pending.changed,
+          state, *pending.rdram, command_address, command_size, &pending.changed,
           overlays_initialized,prior_overlay_dirty,pending.overlay_dirty)) {
     (void)write_private_rdram_capture(state);
-    (void)write_private_rt64_snapshot(state, pending.rdram);
+    (void)write_private_rt64_snapshot(state, *pending.rdram);
     return false;
   }
   pending.overlays_initialized = true;
@@ -801,12 +907,15 @@ bool execute_live_graphics_task(State &state, hle::GuestMemory &memory) {
   const bool camera_fade_active=std::any_of(state.pc_camera_fades.begin(),state.pc_camera_fades.end(),current_fade);
   if ((state.presentation_identity_enabled || jfg::shadow_quality_preference().load(std::memory_order_relaxed)==jfg::ShadowQuality::enhanced) || camera_fade_active) {
     auto scene=state.presentation_identities.capture(
-        {reinterpret_cast<const std::uint8_t*>(pending.rdram.data()),pending.rdram.size()},
+        {reinterpret_cast<const std::uint8_t*>(pending.rdram->data()),pending.rdram->size()},
         state.vi_retraces,[&state](std::uint32_t address) {
           return translate_live_graphics_address(state,address);
         });
+    if (state.present_at_device_field && state.last_vi_interrupt_count) {
+      scene.field_time = {state.vi_frames, state.last_vi_interrupt_count, hardware_clocks().count_hz};
+    }
     const jfg::PresentationGuestView fade_ram({
-        reinterpret_cast<const std::uint8_t*>(pending.rdram.data()),pending.rdram.size()});
+        reinterpret_cast<const std::uint8_t*>(pending.rdram->data()),pending.rdram->size()});
     for(const auto& fade:state.pc_camera_fades)
       if(current_fade(fade) &&
          fade_ram.valid(fade.actor,0xA4U) && fade_ram.u32(fade.actor+game_member("layout.actor.control"))==fade.control &&
@@ -822,6 +931,15 @@ bool execute_live_graphics_task(State &state, hle::GuestMemory &memory) {
         elapsed(prepare_copy_done,prepare_overlay_done),
         elapsed(prepare_overlay_done,std::chrono::steady_clock::now())});
   }
+  if (state.scene_trace_enabled) {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    state.flight_trace.event("scene-buffer-intent", {state.vi_retraces, command_address,
+        state.vi_current_framebuffer, state.vi_next_framebuffer, state.rt64_vi.origin,
+        state.vi_frames, state.cpu_count});
+    state.flight_trace.event("scene-snapshot-ready", {state.vi_retraces, state.cpu_count,
+        command_address, command_size, static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(now).count())});
+  }
   state.pending_graphics_tasks.push_back(std::move(pending));
   return true;
 }
@@ -831,6 +949,39 @@ bool execute_live_graphics_task(State &state, hle::GuestMemory &memory) {
 
 
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
+void submit_live_graphics_at_launch(State& state, std::uint32_t pc) {
+  static const bool enabled = [] {
+    char flag[2]{};
+    const auto length = GetEnvironmentVariableA("JFG_DIAGNOSTIC_GRAPHICS_AT_LAUNCH", flag, 2U);
+    return length == 0U || (length == 1U && flag[0] == '1');
+  }();
+  if (!enabled || !state.presentation_identity_enabled || state.pending_graphics_tasks.empty()) return;
+  auto& pending = state.pending_graphics_tasks.front();
+  // A graphics task can resume after an audio yield. It owns one native submission.
+  if (pending.submitted_at_launch || pending.skipped) return;
+  auto& shell = *state.rt64_shell;
+  auto error = shell.replace_rdram_snapshot_delta(*pending.rdram, jfg::Rt64MemoryLayout::host_word_swapped,
+      pending.base_renderer_generation, pending.changed);
+  if (error == jfg::Rt64ShellError::none) error = shell.submit(pending.task);
+  if (error == jfg::Rt64ShellError::none) error = shell.stage_cpu_writeback();
+  if (error != jfg::Rt64ShellError::none) {
+    state.last_rt64_error = error;
+    fail_closed_dispatch(state, "renderer", "stage-graphics-at-launch", pc);
+  }
+  pending.submitted_at_launch = true;
+  static const bool request_on_field = [] {
+    char value[2]{};
+    return GetEnvironmentVariableA("JFG_DIAGNOSTIC_READY_ON_FIELD", value, 2U) == 1U && value[0] == '1';
+  }();
+  if (request_on_field) {
+    const auto color = shell.last_graphics_diagnostics().color_image_address;
+    const auto current = state.vi_current_framebuffer & 0x00ffffffU;
+    const auto next = state.vi_next_framebuffer & 0x00ffffffU;
+    if (color && (color == current || color == next))
+      state.graphics_frame_ready = true;
+  }
+}
+
 void complete_pending_live_graphics_tasks(
     State &state, const std::uint32_t target,
     const bool require_offscreen_target) {
@@ -862,7 +1013,7 @@ void complete_pending_live_graphics_tasks(
     }
     if (!state.rdram_capture_path.empty() &&
         state.vi_retraces + 1U >= state.retrace_target &&
-        !write_private_rt64_snapshot(state, pending.rdram))
+        !write_private_rt64_snapshot(state, *pending.rdram))
       fail_closed_dispatch(state, "renderer", "rt64-rdram-capture", target);
     write_private_progress(state, "graphics-submit-begin");
     struct SubmitThreadSample {std::uint64_t cycles=0,cpu100ns=0;DWORD thread=0;bool valid=false;};
@@ -884,19 +1035,20 @@ void complete_pending_live_graphics_tasks(
     const auto submit_start = std::chrono::steady_clock::now();
     jfg::SubmissionProfileScope sync_scope(state.diagnostic_function_profile!=0U);
     const auto sync_stamp=[&]{return sync_scope.enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};};
-    state.last_rt64_error = state.rt64_shell->replace_rdram_snapshot_delta(
-        pending.rdram, jfg::Rt64MemoryLayout::host_word_swapped,
+    state.last_rt64_error = pending.submitted_at_launch ? jfg::Rt64ShellError::none :
+        state.rt64_shell->replace_rdram_snapshot_delta(
+        *pending.rdram, jfg::Rt64MemoryLayout::host_word_swapped,
         pending.base_renderer_generation, pending.changed);
     const auto snapshot_done=sync_stamp();
     const auto snapshot_thread=sample_submit_thread();
-    if (state.last_rt64_error == jfg::Rt64ShellError::none)
+    if (!pending.submitted_at_launch && state.last_rt64_error == jfg::Rt64ShellError::none)
       state.last_rt64_error = state.rt64_shell->submit(pending.task);
     const auto decode_done=sync_stamp();
     const auto decode_thread=sample_submit_thread();
     // Return completed intensity masks before delivering DP/SP completion:
     // the guest blurs and attenuates its shadow mask on the CPU.
     if (state.last_rt64_error == jfg::Rt64ShellError::none)
-      state.last_rt64_error = state.rt64_shell->commit_cpu_writeback(pending.rdram,
+      state.last_rt64_error = state.rt64_shell->commit_cpu_writeback(*pending.rdram,
           std::as_writable_bytes(std::span(state.rdram, kRdramSize)));
     const auto writeback_done=sync_stamp();
     const auto writeback_thread=sample_submit_thread();
@@ -967,7 +1119,7 @@ void complete_pending_live_graphics_tasks(
     if (state.last_rt64_error != jfg::Rt64ShellError::none) {
       const jfg::Rt64GraphicsDiagnostics rejected = submission_graphics;
       if (!state.rdram_capture_path.empty())
-        (void)write_private_rt64_snapshot(state, pending.rdram);
+        (void)write_private_rt64_snapshot(state, *pending.rdram);
       std::array<char, 192U> operation{};
       (void)std::snprintf(
           operation.data(), operation.size(),
@@ -983,6 +1135,12 @@ void complete_pending_live_graphics_tasks(
       fail_closed_dispatch(state, "renderer", operation.data(), target);
     }
     const jfg::Rt64GraphicsDiagnostics graphics = submission_graphics;
+    if (state.scene_trace_enabled) {
+      state.flight_trace.event("scene-graphics-work", {state.vi_retraces, state.cpu_count,
+          pending.descriptor[5], state.rt64_shell->last_command_count(), graphics.matrix_commands,
+          graphics.vertices_loaded, graphics.triangle_batches, graphics.triangles_submitted,
+          graphics.triangles_drawn, graphics.dma_display_lists});
+    }
     const std::uint32_t current_target =
         state.vi_current_framebuffer & 0x00FFFFFFU;
     const std::uint32_t next_target =
@@ -1033,6 +1191,7 @@ void complete_pending_live_graphics_tasks(
       fail_closed_dispatch(state, "rsp", "dp-completion", target);
   }
   state.pending_graphics_tasks.clear();
+  service_live_video(state);
 }
 #endif
 } // namespace jfg::boot::native::detail

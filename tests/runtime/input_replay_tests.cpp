@@ -252,6 +252,21 @@ void test_native_menu_recording() {
     }
 }
 
+void test_weapon_shortcut_recording() {
+    jfg::DeterministicInputReplay replay;
+    const TemporaryReplay valid("jfg-phase8-input-v9\n1,2,1,0,0,0,0,0,0,128,0,0,15,2\n2,3,1,800,0,0,0,0,0,0,0,0,0,1\n");
+    check(jfg::DeterministicInputReplay::load(valid.path(),replay)==jfg::InputReplayError::none &&
+          replay.sample_at(1).weapon_request==15 && replay.sample_at(2).input_device==1,
+          "keyboard request and classic controller presentation survive recording with no camera motion");
+    const TemporaryReplay held("jfg-phase8-input-v9\n1,5,1,0,0,0,0,0,0,128,0,0,1,2\n");
+    check(jfg::DeterministicInputReplay::load(held.path(),replay)==jfg::InputReplayError::invalid_record,"equip request is an edge");
+    for(const auto* suffix:{"16,2","2,1","2,0","0,3"}) {
+        const TemporaryReplay bad(std::string("jfg-phase8-input-v9\n1,2,1,0,0,0,0,0,0,128,0,0,")+suffix+"\n");
+        check(jfg::DeterministicInputReplay::load(bad.path(),replay)==jfg::InputReplayError::invalid_record,
+              "invalid weapon or source rejects the new record");
+    }
+}
+
 void test_precise_stick_recording() {
     const TemporaryReplay valid("jfg-phase8-input-v4\n100,120,1,2010,80,-40,5,6144,-18432\n120,121,1,0,0,0,3,32000,0\n");
     jfg::DeterministicInputReplay replay;
@@ -323,6 +338,7 @@ int main() {
     test_valid_replay();
     test_independent_look();
     test_precise_stick_recording();
+    test_weapon_shortcut_recording();
     test_modern_action_recording();
     test_modern_roll_recording();
     test_native_menu_recording();

@@ -207,11 +207,14 @@ leave the checkout unchanged.
 GPU output the guest CPU reads is written back to guest RAM before task
 completion, after validating owned bytes against the submitted snapshot; a
 conflicting CPU write rejects the whole operation, and bytes outside tracked
-framebuffer ranges are refreshed from the CPU snapshot. Original-timing builds
-(the default generation) write back all completed color and depth output;
-otherwise only completed 8-bit intensity buffers are written back
-(selection in `src/boot/native_boot.cpp`; task submission/writeback in
-`src/boot/native/live_tasks.cpp`).
+framebuffer ranges are refreshed from the CPU snapshot. The live renderer
+always enables full writeback (`cpu_writeback`, every framebuffer the task
+touched, color and depth) plus 8-bit intensity-mask writeback (`Rt64Shell::create`
+in `src/boot/native/live_tasks.cpp`), because software overlays read and modify
+completed color pixels. Every scene task therefore waits for its GPU readback.
+Whether the guest ever reads depth has not been measured, so dropping depth
+from the writeback set is an unqualified optimization
+([AUDIT-20261124 S11](issues/code-audit-20261124.md)).
 
 Phase 7 accepted the renderer with real boot/title and gameplay tasks, three
 byte-identical readbacks per scene and identical simulation hashes with

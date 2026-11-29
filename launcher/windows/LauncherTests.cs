@@ -511,7 +511,7 @@ namespace JfgLauncher
                     "progress-enabled verification rejected valid package");
                 Check(verificationMessages.Count == PortablePackage.RuntimeFiles.Length,
                     "file verification did not report every member");
-                Check(verificationMessages[0].Contains("1 of 14") && verificationMessages[13].Contains("14 of 14"),
+                Check(verificationMessages[0].Contains("1 of " + PortablePackage.RuntimeFiles.Length) && verificationMessages[PortablePackage.RuntimeFiles.Length-1].Contains(PortablePackage.RuntimeFiles.Length + " of " + PortablePackage.RuntimeFiles.Length),
                     "file verification progress did not span complete package");
 
                 foreach (string crt in new string[] { "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "vccorlib140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcruntime140_threads.dll" }) {
@@ -871,6 +871,28 @@ namespace JfgLauncher
                     }
                     Check(combined.Contains("native_exception=0xc0000005") && combined.Contains("omitted="), "exception or omitted count lost");
                 }
+                // Missing captures must explain their state in the final archive.
+                var missingCapture = new SupportSession(Path.Combine(directory,"missing-capture"),"launch");
+                missingCapture.Exit(unchecked((int)0xc0000409));
+                string missingZip=SupportSession.ExportSelected(Path.Combine(directory,"missing-capture"),missingCapture.DirectoryPath,Path.Combine(directory,"missing-exports"));
+                using (var stream=File.OpenRead(missingZip)) using (var zip=new System.IO.Compression.ZipArchive(stream)) {
+                    using(var reader=new StreamReader(zip.GetEntry("crash.log").Open())) Check(reader.ReadToEnd()=="capture=unavailable\n","missing crash status was empty");
+                    using(var reader=new StreamReader(zip.GetEntry("hang.log").Open())) Check(reader.ReadToEnd()=="capture=not-requested\n","unrequested hang status was ambiguous");
+                    using(var reader=new StreamReader(zip.GetEntry("system.log").Open())) Check(reader.ReadToEnd()=="diagnostic=system-unavailable\n","missing system status was empty");
+                }
+                const string externalCapture="snapshot=crash-v1\ncapture_source=external\nnative_exception=0xc0000409\nfastfail_subcode=7\nframe=1/0/jfg-native-boot.exe/12345678/00010000/00000010\ncapture=complete\n";
+                File.WriteAllText(Path.Combine(missingCapture.DirectoryPath,"crash.log"),externalCapture+"PRIVATE-MEMORY-CANARY\nfastfail_subcode=-1\ncapture_source=PRIVATE-PATH-CANARY\n");
+                File.WriteAllText(Path.Combine(missingCapture.DirectoryPath,"hang.log"),"capture=requested\n");
+                string externalZip=SupportSession.ExportSelected(Path.Combine(directory,"missing-capture"),missingCapture.DirectoryPath,Path.Combine(directory,"external-exports"));
+                using(var stream=File.OpenRead(externalZip)) using(var zip=new System.IO.Compression.ZipArchive(stream))
+                using(var reader=new StreamReader(zip.GetEntry("crash.log").Open()))
+                    Check(reader.ReadToEnd()==externalCapture,"external crash context changed or private values entered ZIP");
+                const string werCapture="snapshot=crash-v1\ncapture_source=wer\nnative_exception=0xc0000409\nfastfail_subcode=7\nframe=1/0/jfg-native-boot.exe/12345678/00010000/00000010\ncapture=complete\n";
+                File.WriteAllText(Path.Combine(missingCapture.DirectoryPath,"crash.log"),werCapture);
+                string werZip=SupportSession.ExportSelected(Path.Combine(directory,"missing-capture"),missingCapture.DirectoryPath,Path.Combine(directory,"wer-exports"));
+                using(var stream=File.OpenRead(werZip)) using(var zip=new System.IO.Compression.ZipArchive(stream))
+                using(var reader=new StreamReader(zip.GetEntry("crash.log").Open()))
+                    Check(reader.ReadToEnd()==werCapture,"Windows Error Reporting crash context changed during export");
                 string audioBoundaryPath = Path.Combine(directory,"audio-boundary.log");
                 Check(SupportSession.SanitizeFile(audioBoundaryPath) == "", "missing audio diagnostic file must be optional");
                 foreach (string rejected in rejectedAudio) {

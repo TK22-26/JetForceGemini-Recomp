@@ -2,7 +2,7 @@
 
 ## Delivery and issue status — 2026-10-22 UTC
 
-Cutscene skipping is released in v1.4.0 and #31 is closed as implemented. A/B/Start reveal the prompt; holding A for one second requests skipping. Completion-time optimization remains open in #41. Unsupported/development entries retain the documented coverage limits.
+Cutscene skipping is released in v1.4.0 and #31 is closed as implemented. A/B/Start reveal the prompt; holding A for one second requests skipping. Current USA Play measurements for the opening and Vela rescue are in the [open completion-time report](cutscene-skip-completion-time.md). Unsupported/development entries retain the documented coverage limits.
 
 [Release v1.4.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.4.0); [verified issue action](https://github.com/TK22-26/JetForceGemini-Recomp/issues/31#issuecomment-6332072096).
 Earlier entries below preserve their original investigation and verification scope.

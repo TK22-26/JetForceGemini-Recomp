@@ -12,7 +12,7 @@ class BetaPackageTests(unittest.TestCase):
         self.launcher=self.root/'launcher.exe';self.launcher.write_bytes(b'MZsynthetic-launcher')
         for name in beta.RUNTIME_FILES:(self.runtime/name).write_bytes(b'MZsynthetic-runtime')
         self.receipt=self.runtime/'jfg-native-boot.exe.support'
-        self.receipt.write_text('build_dirty=0\nbuild_source=fixture\nbuild_runtime_sha256='+beta.digest(self.runtime/beta.RUNTIME_FILES[0])+'\n')
+        self.receipt.write_text('build_dirty=0\nbuild_source=fixture\nbuild_runtime_sha256='+beta.digest(self.runtime/beta.RUNTIME_FILES[0])+'\nbuild_capture_sha256='+beta.digest(self.runtime/'jfg-support-capture.exe')+'\nbuild_wer_sha256='+beta.digest(self.runtime/'jfg-wer-capture.dll')+'\n')
         self.output=self.root/'out'
         self.description=self.enterContext(mock.patch.object(program_bundle,'describe',side_effect=lambda path:identity('us')))
         self.write_manifest(self.runtime,'us')
@@ -34,6 +34,20 @@ class BetaPackageTests(unittest.TestCase):
             self.assertEqual([v['revision_id'] for v in manifest['runtimes']],['jfg-us-r0'])
             bundled=json.loads(z.read('runtimes/jfg-us-r0/jfg-program.json'))
             self.assertEqual({e['name'] for e in bundled['files']},set(beta.RUNTIME_FILES))
+    def test_capture_helper_missing_or_wrong_identity_rejected(self):
+        helper=self.runtime/'jfg-support-capture.exe'
+        original=helper.read_bytes();helper.unlink()
+        with self.assertRaisesRegex(ValueError,'Incomplete|missing'):self.package()
+        helper.write_bytes(original)
+        self.receipt.write_text(self.receipt.read_text().replace('build_capture_sha256='+beta.digest(helper),'build_capture_sha256='+'0'*64))
+        with self.assertRaisesRegex(ValueError,'Capture helper differs'):self.package()
+    def test_wer_module_missing_or_wrong_identity_rejected(self):
+        module=self.runtime/'jfg-wer-capture.dll'
+        original=module.read_bytes();module.unlink()
+        with self.assertRaisesRegex(ValueError,'Incomplete|missing'):self.package()
+        module.write_bytes(original)
+        self.receipt.write_text(self.receipt.read_text().replace('build_wer_sha256='+beta.digest(module),'build_wer_sha256='+'0'*64))
+        with self.assertRaisesRegex(ValueError,'Crash reporting module differs'):self.package()
     def test_identity_mismatch_rejected(self):
         (self.runtime/beta.RUNTIME_FILES[0]).write_bytes(b'MZchanged')
         with self.assertRaisesRegex(ValueError,'changed|differs'):self.package()

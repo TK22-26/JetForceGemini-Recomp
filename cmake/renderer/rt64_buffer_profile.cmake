@@ -14,6 +14,15 @@ function(jfg_buffer_replace old new)
     string(REPLACE "${old}" "${new}" jfg_buffer_contents "${jfg_buffer_contents}")
     set(jfg_buffer_contents "${jfg_buffer_contents}" PARENT_SCOPE)
 endfunction()
+# The creator owns the entire worker lifetime. A newly scheduled worker must
+# never overwrite a stop requested during an immediate device change.
+jfg_buffer_replace("        thread = new std::thread(&BufferUploader::threadLoop, this);"
+    "        running = true;\n        thread = new std::thread(&BufferUploader::threadLoop, this);")
+jfg_buffer_replace("        running = true;\n\n        while (running)"
+    "        while (running)")
+jfg_buffer_replace("        running = false;\n        workCondition.notify_all();"
+    "        {\n            const std::scoped_lock lock(workMutex);\n            running = false;\n        }\n        workCondition.notify_all();")
+
 jfg_buffer_replace("    void BufferUploader::submit(RenderWorker *worker, const std::vector<Upload> &uploads) {"
     "    void BufferUploader::submit(RenderWorker *worker, const std::vector<Upload> &uploads) {\n        jfg::ResourceWorkerProfile jfgProfile(\"buffer-submit\",this,static_cast<unsigned>(uploads.size()));")
 jfg_buffer_replace("    void BufferUploader::updateResources(RenderWorker *worker, std::vector<Upload> &blankUploads) {"

@@ -61,7 +61,7 @@ int main(int argc,char **argv) {
     invalid("");invalid(std::string(8193,'x'));invalid(custom+"enabled=0\n");invalid(custom+"unknown=0\n");
     invalid(custom.substr(custom.find('\n')+1));
     for(auto pair:std::array<std::pair<std::string,std::string>,10>{{
-        {"version=8","version=9"},{"enabled=1","enabled=2"},{"aim_toggle=1","aim_toggle=-1"},
+        {"version=9","version=10"},{"enabled=1","enabled=2"},{"aim_toggle=1","aim_toggle=-1"},
         {"pad.jump=10","pad.jump=27"},{"key.fire=70","key.fire=258"},
         {"movement_stick=0","movement_stick=2"},{"movement_deadzone=7849","movement_deadzone=32768"},
         {"axis_threshold=8689","axis_threshold=0"},{"look.modern=1","look.modern=0"},
@@ -75,7 +75,23 @@ int main(int argc,char **argv) {
     auto flightConfig=config;flightConfig.pad_floyd_flight_invert_y=false;
     check(parse_modern_controls(serialize_modern_controls(flightConfig),parsed) && !parsed.pad_floyd_flight_invert_y && parsed.look.aim_invert_y==config.look.aim_invert_y,"flight saves independently of look inversion");
     const std::string flightField="pad_floyd_flight_invert_y=1\n";
-    auto version7=defaults;
+    auto version8=defaults;
+    const auto additions=version8.find("pad.dpad_up=");
+    version8.erase(additions,version8.find("look.",additions)-additions);
+    version8.replace(0,9,"version=8");
+    auto version7=version8;
+    auto customized=version8;
+    customized.replace(customized.find("key.fire=1\n"),11,"key.fire=49\n");
+    check(parse_modern_controls(customized,parsed) && parsed.keys[index(ModernAction::equip_pistol)]==0,
+        "old custom key takes priority over the new default");
+    for(unsigned i=0;i<4;++i) {
+        StandardControllerSample pad;pad.buttons[11+i]=true;
+        auto input=sample_modern_pad(config,pad);
+        const auto mask=0x0800U>>i;
+        for(auto out:{map_modern_actions(input,false),map_modern_actions(input,true),
+            map_modern_boss_actions(input),map_modern_race_actions(input),map_modern_floyd_actions(input,true)})
+            check(out.buttons==mask && out.x==0 && out.y==0,"D-pad stays digital in every context");
+    }
     for(const std::string field:{"movement.free=0\n","combat.transparency=1\n","pad.movement_toggle=-1\n","key.movement_toggle=0\n"})
         version7.erase(version7.find(field),field.size());
     version7.replace(0,9,"version=7");
@@ -377,6 +393,27 @@ int main(int argc,char **argv) {
       for(const int click : {1,2})
         check(modern_menu_key_allowed(remapped,click,true)==(click==fire),
           "Floyd pointer gate admits only the configured mouse Fire button");
+    }
+    {
+      const ModernControlsConfig shortcuts;
+      const std::array<int,9> weapon_ids{0,2,3,7,4,6,5,1,8};
+      for(unsigned key=0;key<weapon_ids.size();++key) {
+        std::uint16_t previous=0;
+        const auto shortcut_sample=sample_modern_keyboard(shortcuts,[&](int code){return code==int('1'+key);});
+        check(modern_weapon_press(shortcut_sample.held,previous,true)==weapon_ids[key]+1,"number row selects original inventory ID");
+        check(!modern_weapon_press(shortcut_sample.held,previous,true),"holding the key does not repeat a request after pickup");
+        check(!modern_weapon_press(0,previous,true) && modern_weapon_press(shortcut_sample.held,previous,true)==weapon_ids[key]+1,
+              "new press after release can select the newly owned weapon");
+      }
+      auto menu_bindings=shortcuts;
+      menu_bindings.keys[static_cast<unsigned>(ModernAction::equip_flares)]=1;
+      std::uint16_t previous=0;
+      const auto press=[](int key){return key==1;};
+      auto frame=sample_modern_keyboard(menu_bindings,press,true,false);
+      check(!(frame.held&modern_bit(ModernAction::fire)) && !modern_weapon_press(frame.held,previous,false),
+          "menu click tracks an equip key without firing or selecting");
+      frame=sample_modern_keyboard(menu_bindings,press);
+      check(!modern_weapon_press(frame.held,previous,true),"holding a menu click into play does not equip");
     }
     std::cout<<checks<<" modern controls checks passed\n";
 }

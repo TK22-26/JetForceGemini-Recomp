@@ -17,6 +17,9 @@ public:
   LiveRt64Window(jfg::WindowInputMailbox &input, std::atomic<bool> &captured,
                  std::atomic<bool> &requested, jfg::MouseInputDiagnostics &diagnostics, const bool visible);
   ~LiveRt64Window();
+  // Only the window thread publishes. The guest owner consumes the latest
+  // complete request at a graphics boundary or while its frontend is paused.
+  std::atomic<std::uint32_t> video_request{0};
   LiveRt64Window(const LiveRt64Window &) = delete;
   LiveRt64Window &operator=(const LiveRt64Window &) = delete;
   [[nodiscard]] bool raw_available() const noexcept;

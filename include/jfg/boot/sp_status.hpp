@@ -51,11 +51,16 @@ public:
     status_ &= ~0x380U; // yield, yielded, task-done
     return true;
   }
-  // Completion of an SDK task that reaches BREAK and signals TASKDONE.
-  // Yielded and arbitrary RSP programs need their own qualified transitions.
-  bool complete_task() {
-    if (!initialized_ || (status_ & 0x1dU) != 0U) return false;
-    status_ |= 0x203U;
+  // Existing HLE tasks follow the SDK TASKDONE convention.
+  bool complete_task() { return complete_break(4U, 0U); }
+
+  // Only signal bits written by microcode change at BREAK. A CPU signal
+  // written during execution survives unless the microcode changed it.
+  bool complete_break(std::uint32_t set_signals, std::uint32_t clear_signals) {
+    if (!initialized_ || (status_ & 0x1dU) != 0U ||
+        ((set_signals | clear_signals) & ~0xffU) || (set_signals & clear_signals))
+      return false;
+    status_ = (status_ & ~(clear_signals << 7)) | (set_signals << 7) | 3U;
     if ((status_ & 0x40U) != 0U) interrupt_ = true;
     return true;
   }

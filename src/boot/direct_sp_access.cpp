@@ -7,7 +7,10 @@ void jfg_sp_store_word(std::uint8_t*,std::uint64_t,std::int16_t,std::int32_t);
 }
 namespace jfg::boot::direct_sp_detail {
 #pragma warning(push, 0)
+// The generated C body declares the same timing helpers as the ordinary guest code.
+extern "C" {
 #include JFG_DIRECT_SP_ACCESS_BODY
+}
 #pragma warning(pop)
 }
 namespace jfg::boot {

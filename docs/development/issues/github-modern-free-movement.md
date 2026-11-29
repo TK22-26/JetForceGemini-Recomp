@@ -1,8 +1,24 @@
 # GH-053: [Proposal] With Modern Controls a toggle for free movement (like with Classic) with a button press
 
-Status: Owner confirms already tested and approved as an optional Advanced control action; regional/device coverage unspecified; unreleased.
+Status: owner-approved optional Toggle movement action released in v1.5.0; approved reply posted and GitHub issue closed November 9, with reopening offered if it does not work as expected. Regional/device coverage unspecified.
 
 Source: [[Proposal] With Modern Controls a toggle for free movement (like with Classic) with a button press](https://github.com/TK22-26/JetForceGemini-Recomp/issues/53). Evidence snapshot retained privately in D:/JFG-private/remaining-gh-issues-20261027/github-issues.json.
+
+## Current resolution
+
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0)
+includes **Toggle movement**, assignable in Modern Controls and unbound by
+default. It switches between strafing and free movement; holding Aim temporarily
+restores Modern strafing. The existing exclusions for race and Floyd contexts
+remain in place.
+
+On November 9 the owner approved the public reply and closure. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/53#issuecomment-6734879531)
+explains binding the action, its default and its Aim behavior. GitHub closure
+was verified; the reporter was invited to comment if it does not work as expected,
+and the owner will reopen it. Prior owner acceptance and configuration, UI and
+movement checks retain their scope; no new region, device or gameplay verification
+is inferred. Earlier unreleased and pending-approval entries below are historical.
 
 ## Reported symptoms and reproduction
 

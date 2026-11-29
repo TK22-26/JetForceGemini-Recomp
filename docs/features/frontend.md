@@ -6,6 +6,15 @@ the live inventory and its locally derived artwork, and remaining
 qualification. User instructions are in the [launcher guide](../development/launcher.md);
 the live map and navigation are in [their own page](navigation-mod.md).
 
+## Support capture qualification
+
+The [November 15 capture audit](../development/issues/support-fast-fail-capture.md)
+identified fast-fail handler bypass, missing helper packaging and absent system
+metadata. The v1.5.1 candidate adds external fatal-context capture, bounded helper
+execution, explicit export statuses and system collection. Windows/Proton fixture
+and managed export checks pass, as do bounded regional native game and live
+freeze-capture checks; package/release status remains tracked in that record. Successful ZIP export alone is not proof of a captured stack.
+
 ## Architecture
 
 - **Presentation.** C++ with [RmlUi](../legal/dependency-license-inventory.md#launcher-release-dependencies),
@@ -33,13 +42,12 @@ the live map and navigation are in [their own page](navigation-mod.md).
   session.
 - **Display.** Borderless fullscreen (F11) restores prior placement. Window mode
   is independent of the game's own widescreen option; aspect follows the game.
-  Video Settings is an owned native Windows window rendered with RmlUi, with window controls,
-  VSync and experimental Original/Custom/Unlimited rendering. Rendering changes
-  apply on the next game launch. Expanded aspect and AA overrides remain absent.
-  Rendering also offers a persisted Auto / Direct3D 12 / Vulkan combo box,
-  styled like Window size. Auto
-  retains RT64 selection (normally D3D12 on native Windows, Vulkan under Wine).
-  Apply changes the next game launch; the launcher compositor remains independent.
+  Video Settings opens in its own RmlUi window. Apply updates window, pacing and
+  rendering preferences during Play. The controller menu applies each edit.
+  Auto delegates graphics device selection to RT64. Choosing Direct3D 12 or
+  Vulkan switches the game's renderer in the same session. If the device
+  cannot open, the game restores the previous renderer and the launcher keeps
+  the last accepted preference. [Live video settings](../development/issues/live-frame-rate-settings.md)
   Support reports distinguish requested/selected game API, setup outcome and
   bounded presentation result changes from frontend composition.
   See [#58's diagnostic scope](../development/issues/github-black-screen-audio.md).
@@ -70,6 +78,21 @@ references only; no browser or JavaScript is embedded.
   compact dropdowns, F10 and Alt+G/C/V/A/T/H access, arrow/Enter navigation and
   outside-click dismissal. Tab stays inside an open panel; Escape cancels
   binding capture before closing a panel.
+- Press **Start + Back** on one controller to open Settings inside the main
+  window. During Play this pauses the game. **LB / RB** switch between Video,
+  Audio, Controls and About. Each page opens on its first available option.
+  On a keyboard, **Ctrl+Tab** and **Ctrl+Shift+Tab** switch pages. **B** backs
+  out, and **Return to game** resumes play. Quit asks for confirmation.
+- Move up or down with the D-pad or left stick to select an option. Hold the
+  direction to keep moving through the list. Video, Audio and Controls show
+  the selected option's description on the right. Video groups options under
+  Display, Rendering, Frame rate and Enhancements. The controller skips these
+  headings. Left and right adjust the selected row directly and repeat on
+  sliders and numeric settings. About uses its project information and links.
+- Under **Controls**, open **Button bindings** to select an action and its
+  Gamepad or Keyboard cell. Press **A** to capture a binding or choose
+  **Reset** to restore one input for that action. Desktop menus and shortcuts
+  open their dedicated settings windows.
 - Controller notifications appear at the bottom on Play, first activation,
   connection and disconnection, naming the real device and player. About 400 ms
   entry, 4 s hold and 220 ms exit; events are coalesced; reduced motion uses a
@@ -166,3 +189,7 @@ Remove and input-type changes preserve automatic-assignment exclusions. Add re-e
 ## Source ownership
 
 `launcher/native/` owns the Windows shell and settings-window integration; `launcher/ui/` owns RmlUi presentation and resources; `launcher/windows/` owns embedded managed services. The runtime CLI and game host remain in `src/app/` and `src/boot/`. The replacement Audio settings window is locally accepted and unreleased; its historical launch delay has no demonstrated root cause.
+
+The v1.5.1 candidate passed its bounded USA/PAL/JP native lifecycle and Mizar
+matched-history checks. Windows/Proton capture and launcher/UI checks also pass;
+see the [qualification record](../releases/qualification-1.5.1.md) for limits.

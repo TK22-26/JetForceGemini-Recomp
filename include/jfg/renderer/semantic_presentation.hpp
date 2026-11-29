@@ -138,7 +138,9 @@ struct PresentationVertexHash {
 // duplicate, missing old endpoint, projected-motion cut, matched vertex,
 // owned-camera exception, attached effect birth. Births still obey every
 // whole-actor poison/cut/camera guard and need a verified previous attachment.
-using SemanticPresentationDiagnostics=std::map<std::uint64_t,std::array<std::uint64_t,8>>;
+// [8] largest rejected guest-world step, [9] owned-camera rejections,
+// [10] extent of an actor whose fast vertices were judged a relocation.
+using SemanticPresentationDiagnostics=std::map<std::uint64_t,std::array<std::uint64_t,11>>;
 using SemanticRigidPoses=std::map<std::uint64_t,RigidPresentationPose>;
 // Captured camera operands must have matched the actual emitted fixed matrix.
 // Generation separates rooms; the key identifies the camera mode/player.
@@ -207,9 +209,10 @@ public:
          SemanticPresentationDiagnostics* diagnostics=nullptr,
          const SemanticRigidPoses* rigid_poses=nullptr,
          const SemanticCameraFrames* camera_frames=nullptr,
-         const SemanticBirthEndpoints* births=nullptr) {
+         const SemanticBirthEndpoints* births=nullptr,
+         const std::map<std::uint32_t,float>* actor_root_steps=nullptr) {
     std::vector<SemanticPresentationPrevious> result;
-    record_into(samples, tick, scene, cadence, result, diagnostics, rigid_poses, camera_frames, births);
+    record_into(samples, tick, scene, cadence, result, diagnostics, rigid_poses, camera_frames, births, actor_root_steps);
     return result;
   }
   // The caller owns this scratch output, which is consumed before its next
@@ -221,11 +224,16 @@ public:
       SemanticPresentationDiagnostics* diagnostics=nullptr,
       const SemanticRigidPoses* rigid_poses=nullptr,
          const SemanticCameraFrames* camera_frames=nullptr,
-         const SemanticBirthEndpoints* births=nullptr) {
+         const SemanticBirthEndpoints* births=nullptr,
+         const std::map<std::uint32_t,float>* actor_root_steps=nullptr) {
     result.assign(samples.size(), SemanticPresentationPrevious{});
     if (!scene) return;
     next_.clear(samples.size());
     std::set<std::uint64_t> blocked, corrupt, missing_actors, camera_ineligible;
+    struct DeferredStep { std::size_t index; std::uint64_t actor; double step; const Endpoint* old; std::uint32_t address; };
+    std::vector<DeferredStep> deferred;
+    std::map<std::uint64_t,std::vector<double>> actor_steps;
+    std::map<std::uint64_t,std::array<float,6>> extents;
     const bool continuous = cadence && previous_tick_ != 0U &&
                             tick > previous_tick_ &&
                             tick - previous_tick_ <= 6U;
@@ -323,11 +331,45 @@ public:
         // otherwise freeze every visible joint at a different camera phase.
         const bool projected=semantic_motion_continuous(old->sample,s);
         const auto owned=owned_camera_motion(old->sample,s);
-        const bool motion=birth?owned.value_or(false):owned.has_value()?*owned:
-            (projected || procedural_continuous(old->sample,s));
-        if(!motion) {
+        // A tracer birth (no owned camera) comes from its actor's own previous
+        // position; it must still pass the projected-motion continuity check.
+        const bool motion=birth?(owned.has_value()?*owned:(s.key[4]==0x54524143U && projected)):
+            owned.has_value()?*owned:(projected || procedural_continuous(old->sample,s));
+        double distance2=0;
+        for(unsigned c=0;c<3;++c) {
+          const auto delta=double(s.world[c])-old->sample.world[c];distance2+=delta*delta;
+        }
+        const double step=std::sqrt(distance2);
+        // Owned-camera vertices of one actor share a verified continuous
+        // camera; their guest-world steps decide relocation for the actor.
+        const bool owned_step=!birth && owned.has_value() && std::isfinite(step) &&
+            continuous_cameras.contains(s.key[3]);
+        if(owned_step) {
+          actor_steps[actor].push_back(step);
+          // The previous pose's extent: a jumping vertex cannot enlarge it.
+          auto [box,first]=extents.try_emplace(actor);
+          for(unsigned c=0;c<3;++c) {
+            const float value=old->sample.world[c];
+            if(first || value<box->second[c])box->second[c]=value;
+            if(first || value>box->second[3+c])box->second[3+c]=value;
+          }
+        }
+        if(!motion && owned_step) {
+          // Only the per-vertex world bound failed. Decide once the whole
+          // actor is known: a few fast extremities are not a relocation.
+          deferred.push_back({i,actor,step,old,static_cast<std::uint32_t>(s.key[1]>>32U)});
+        } else if(!motion) {
           blocked.insert(actor);camera_ineligible.insert(actor);
-          if(diagnostics)++(*diagnostics)[actor][4];
+          if(diagnostics) {
+            // Full evidence for a rejected actor: its largest guest-world
+            // step in this source interval and how many rejections the
+            // owned-camera rule made (the rest are projected-motion cuts).
+            auto& row=(*diagnostics)[actor];
+            ++row[4];
+            const auto distance=std::isfinite(step)?static_cast<std::uint64_t>(step):UINT64_MAX;
+            if(distance>row[8])row[8]=distance;
+            row[9]+=owned.has_value()?1U:0U;
+          }
         } else {
           result[i] = {old->sample.world, old->sample.camera, true, false, old->sample.shadow_lift, old->sample.shadow_light, old->sample.shadow_opacity};
           if(diagnostics) {
@@ -337,6 +379,63 @@ public:
           }
         }
       }
+    }
+    // A relocation moves the actor's bulk: its median owned step exceeds the
+    // world bound. Articulated motion of a large actor (the first Mizar claw
+    // slam moves ~3 of ~1,000 boss vertices 130-470 units per source update)
+    // keeps the bulk continuous; each fast vertex must still stay within half
+    // the actor's own extent, so a small actor's jumping extremity and every
+    // whole-actor jump remain cuts (GH-064 follow-up, RENDER-MIZAR-SLAM).
+    std::map<std::uint64_t,bool> articulated;
+    for(const auto& item:deferred) {
+      if(articulated.contains(item.actor))continue;
+      auto& steps=actor_steps[item.actor];
+      const auto middle=steps.begin()+static_cast<std::ptrdiff_t>((steps.size()-1U)/2U);
+      std::nth_element(steps.begin(),middle,steps.end());
+      const auto& box=extents[item.actor];
+      double extent2=0;
+      for(unsigned c=0;c<3;++c) {
+        const double span=double(box[3+c])-box[c];extent2+=span*span;
+      }
+      const double limit=(std::max)(128.0,0.5*std::sqrt(extent2));
+      // The bulk median decides relocation. The game's own root step
+      // (previous minus current actor position) can additionally show that a
+      // few fast owned vertices are articulation: a root within the bound.
+      // It never forces a cut, because not every actor type keeps that field.
+      bool bulk_continuous=*middle<=128.0;
+      if(!bulk_continuous && actor_root_steps)
+        if(const auto root=actor_root_steps->find(item.address);root!=actor_root_steps->end())
+          bulk_continuous=std::isfinite(root->second) && root->second<=128.0f;
+      bool accepted=bulk_continuous && std::isfinite(limit);
+      for(const auto& other:deferred)
+        if(other.actor==item.actor && !(other.step<=limit))accepted=false;
+      articulated[item.actor]=accepted;
+      if(diagnostics && !accepted)(*diagnostics)[item.actor][10]=
+          std::isfinite(extent2)?static_cast<std::uint64_t>(std::sqrt(extent2)):UINT64_MAX;
+    }
+    for(const auto& item:deferred) {
+      if(articulated[item.actor]) {
+        const auto& old=item.old->sample;
+        result[item.index]={old.world,old.camera,true,false,old.shadow_lift,old.shadow_light,old.shadow_opacity};
+        if(diagnostics)++(*diagnostics)[item.actor][5];
+        continue;
+      }
+      blocked.insert(item.actor);camera_ineligible.insert(item.actor);
+      if(diagnostics) {
+        auto& row=(*diagnostics)[item.actor];
+        ++row[4];
+        const auto distance=static_cast<std::uint64_t>(item.step);
+        if(distance>row[8])row[8]=distance;
+        ++row[9];
+      }
+    }
+    // UV clones copied their first vertex's result before it was decided.
+    if(!deferred.empty())for (std::size_t i = 0; i < samples.size(); ++i) {
+      if(result[i].matched || !samples[i].valid)continue;
+      const auto decided=articulated.find(samples[i].key[0]);
+      if(decided==articulated.end() || !decided->second)continue;
+      const auto* first=next_.find(samples[i].key);
+      if(first && first->first!=i && result[first->first].matched)result[i]=result[first->first];
     }
     // Missing geometry history must not advance the camera to the native
     // endpoint while the room uses an intermediate camera. Keep all vertices

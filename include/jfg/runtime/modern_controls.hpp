@@ -4,6 +4,7 @@
 #include "jfg/runtime/modern_roll.hpp"
 #include "jfg/runtime/modern_movement.hpp"
 #include "jfg/runtime/controller_catalog.hpp"
+#include <bit>
 #include <optional>
 
 namespace jfg {
@@ -13,7 +14,11 @@ enum class ModernAction : std::size_t {
     aim, fire, jump, crouch, interact, weapon_previous, weapon_next,
     scope_cycle, scope_increase, scope_decrease, pause, menu_confirm, menu_back,
     move_forward, move_back, move_left, move_right, move_fast,
-    menu_up, menu_down, menu_left, menu_right, menu_save, roll_left, roll_right, movement_toggle, count
+    menu_up, menu_down, menu_left, menu_right, menu_save, roll_left, roll_right, movement_toggle,
+    dpad_up, dpad_down, dpad_left, dpad_right,
+    equip_pistol, equip_homing_missiles, equip_machine_gun, equip_plasma_shotgun, equip_shocker,
+    equip_tri_rocket_launcher, equip_flamethrower, equip_sniper_rifle, equip_grenades, equip_shurikens,
+    equip_fish_food, equip_timed_mines, equip_remote_mines, equip_flares, equip_cluster_bombs, count
 };
 inline constexpr std::size_t kModernActionCount = static_cast<std::size_t>(ModernAction::count);
 inline constexpr unsigned kModernGameplay = 1, kModernScoped = 2, kModernMenus = 4;
@@ -29,10 +34,27 @@ inline constexpr std::array<ModernActionInfo,kModernActionCount> kModernActions{
     {"move_fast","Full movement",3,false}, {"menu_up","Menu up",4},
     {"menu_down","Menu down",4}, {"menu_left","Menu left",4}, {"menu_right","Menu right",4}, {"menu_save","Save game",4},
     {"roll_left","Roll left",3}, {"roll_right","Roll right",3},
-    {"movement_toggle","Toggle movement",3}
+    {"movement_toggle","Toggle movement",3},
+    {"dpad_up","D-pad up",7}, {"dpad_down","D-pad down",7}, {"dpad_left","D-pad left",7}, {"dpad_right","D-pad right",7},
+    {"equip_pistol","Pistol",3,false},
+    {"equip_homing_missiles","Homing missiles",3,false},
+    {"equip_machine_gun","Machine gun",3,false},
+    {"equip_plasma_shotgun","Plasma shotgun",3,false},
+    {"equip_shocker","Shocker",3,false},
+    {"equip_tri_rocket_launcher","Tri-rocket launcher",3,false},
+    {"equip_flamethrower","Flamethrower",3,false},
+    {"equip_sniper_rifle","Sniper rifle",3,false},
+    {"equip_grenades","Grenades",3,false},
+    {"equip_shurikens","Shurikens",3,false},
+    {"equip_fish_food","Fish Food",3,false},
+    {"equip_timed_mines","Timed mines",3,false},
+    {"equip_remote_mines","Remote mines",3,false},
+    {"equip_flares","Flares",3,false},
+    {"equip_cluster_bombs","Cluster bombs",3,false}
 }};
-inline constexpr std::uint32_t modern_bit(ModernAction action) {
-    return std::uint32_t{1} << static_cast<unsigned>(action);
+static_assert(kModernActionCount <= 64);
+inline constexpr std::uint64_t modern_bit(ModernAction action) {
+    return std::uint64_t{1} << static_cast<unsigned>(action);
 }
 inline std::optional<ModernAction> modern_action(std::string_view id) {
     for(std::size_t i=0;i<kModernActions.size();++i)
@@ -55,11 +77,13 @@ struct ModernControlsConfig {
     // Standardized SDL/XInput positions; -1 is unbound. Trigger +/- codes are
     // identical to ControllerMapping, but these bindings name gameplay actions.
     std::array<int,kModernActionCount> pad{
-        23,25,0,1,2,9,10,8,-1,-1,6,0,1,-1,-1,-1,-1,-1,11,12,13,14,2,-1,-1,-1};
+        23,25,0,1,2,9,10,8,-1,-1,6,0,1,-1,-1,-1,-1,-1,-1,-1,-1,-1,2,-1,-1,-1,
+        11,12,13,14, -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     // Windows virtual keys plus portable wheel IDs. Zero is unbound.
     std::array<int,kModernActionCount> keys{
         2,1,32,17,'E',kPcWheelDown,kPcWheelUp,4,0,0,9,'E','Q',
-        'W','S','A','D',16,0,0,0,0,0x74,0,0,0};
+        'W','S','A','D',16,0,0,0,0,0x74,0,0,0, 0,0,0,0,
+        '1','8','2','3','5','7','6','4','9',0,0,0,0,0,0};
     PcInputConfig look = [] {
         PcInputConfig c;c.modern=c.mouse_aim=c.dual_stick=1;return c;
     }();
@@ -72,7 +96,7 @@ inline constexpr std::array<std::string_view,15> kModernSettings{
 inline constexpr bool modern_arrow_key(int key) { return key>=37 && key<=40; }
 inline std::string serialize_modern_controls(const ModernControlsConfig &c) {
     std::string out;
-    const std::array<int,kModernSettings.size()> values{8,int(c.enabled),int(c.aim_toggle),int(c.glyph_style),
+    const std::array<int,kModernSettings.size()> values{9,int(c.enabled),int(c.aim_toggle),int(c.glyph_style),
         c.movement_stick,c.movement_deadzone,c.axis_threshold,c.trigger_threshold,
         c.mouse_scope_sensitivity,c.pad_scope_sensitivity,int(c.mouse_original_acceleration),int(c.automatic_roll),int(c.pad_floyd_flight_invert_y),int(c.free_movement),int(c.combat_transparency)};
     for(std::size_t i=0;i<values.size();++i)
@@ -170,8 +194,25 @@ inline bool parse_modern_controls(std::string_view text,ModernControlsConfig &re
         if(seen[padSlot] || seen[keySlot])return false;
         seen[padSlot]=seen[keySlot]=true;
     }
+    // v9 gives the D-pad its native meaning and adds direct keyboard selection.
+    if(values[0]>=1 && values[0]<=8) {
+        constexpr auto first=static_cast<std::size_t>(ModernAction::dpad_up);
+        constexpr auto menu=static_cast<std::size_t>(ModernAction::menu_up);
+        for(std::size_t i=0;i<4;++i)
+            if(c.pad[menu+i]==static_cast<int>(11+i))c.pad[menu+i]=-1;
+        for(std::size_t i=first;i<kModernActionCount;++i) {
+            const auto p=kModernSettings.size()+i, key=p+kModernActionCount;
+            if(seen[p] || seen[key])return false;
+            for(std::size_t j=0;j<first;++j) {
+                if(!(kModernActions[j].contexts&kModernActions[i].contexts))continue;
+                if(c.pad[j]==c.pad[i])c.pad[i]=-1;
+                if(c.keys[j]==c.keys[i])c.keys[i]=0;
+            }
+            seen[p]=seen[key]=true;
+        }
+    }
     for(bool present:seen)if(!present)return false;
-    if((values[0]!=1 && values[0]!=2 && values[0]!=3 && values[0]!=4 && values[0]!=5 && values[0]!=6 && values[0]!=7 && values[0]!=8) || values[1]<0 || values[1]>1 || values[2]<0 || values[2]>1 ||
+    if((values[0]!=1 && values[0]!=2 && values[0]!=3 && values[0]!=4 && values[0]!=5 && values[0]!=6 && values[0]!=7 && values[0]!=8 && values[0]!=9) || values[1]<0 || values[1]>1 || values[2]<0 || values[2]>1 ||
        values[3]<0 || values[3]>2 || values[4]<0 || values[4]>1 ||
        values[5]<0 || values[5]>30000 || values[6]<1000 || values[6]>32000 ||
        values[7]<1000 || values[7]>32000 || values[8]<10 || values[8]>300 ||
@@ -281,7 +322,7 @@ public:
     }
 };
 struct ModernActionSample {
-    std::uint32_t held=0;
+    std::uint64_t held=0;
     N64StickSample move{};
     bool gamepad=false;
     bool physically_neutral=true;
@@ -297,7 +338,7 @@ inline bool modern_pad_down(const ModernControlsConfig &c,const StandardControll
 inline ModernActionSample sample_modern_pad(const ModernControlsConfig &c,const StandardControllerSample &pad) {
     ModernActionSample out;out.gamepad=true;out.automatic_roll=c.automatic_roll;
     for(std::size_t i=0;i<kModernActionCount;++i)
-        if(kModernActions[i].gamepad && modern_pad_down(c,pad,c.pad[i]))out.held|=std::uint32_t{1}<<i;
+        if(kModernActions[i].gamepad && modern_pad_down(c,pad,c.pad[i]))out.held|=std::uint64_t{1}<<i;
     const auto axis=static_cast<std::size_t>(c.movement_stick*2);
     out.move=scale_xinput_left_stick(pad.axes[axis],-pad.axes[axis+1],c.movement_deadzone);
     for(bool button:pad.buttons)out.physically_neutral&=!button;
@@ -306,10 +347,25 @@ inline ModernActionSample sample_modern_pad(const ModernControlsConfig &c,const 
             (i>=4?c.trigger_threshold:c.movement_deadzone);
     return out;
 }
-template<class Down> ModernActionSample sample_modern_keyboard(const ModernControlsConfig &c,Down down) {
+// Mouse clicks normally belong to menu pointer handling. Floyd's objectives
+// require configured Fire; honor remapping instead of admitting only left click.
+inline bool modern_menu_key_allowed(const ModernControlsConfig& config,int key,bool mission_objectives) {
+    return (key!=1 && key!=2) ||
+        (mission_objectives && key==config.keys[static_cast<std::size_t>(ModernAction::fire)]);
+}
+inline std::uint8_t modern_weapon_press(std::uint64_t actions,std::uint16_t& previous,bool enabled) {
+    const auto held=static_cast<std::uint16_t>(actions>>static_cast<unsigned>(ModernAction::equip_pistol));
+    const auto pressed=static_cast<unsigned>(held & ~previous);
+    previous=held;
+    return enabled && pressed?static_cast<std::uint8_t>(std::countr_zero(pressed) + 1):0U;
+}
+template<class Down> ModernActionSample sample_modern_keyboard(const ModernControlsConfig &c,Down down,
+        bool menu=false,bool mission_objectives=false) {
     ModernActionSample out;out.automatic_roll=c.automatic_roll;
     for(std::size_t i=0;i<kModernActionCount;++i)
-        if(c.keys[i]!=0 && !modern_arrow_key(c.keys[i]) && down(c.keys[i]))out.held|=std::uint32_t{1}<<i;
+        if(c.keys[i]!=0 && !modern_arrow_key(c.keys[i]) && down(c.keys[i]) &&
+           (i>=static_cast<unsigned>(ModernAction::equip_pistol) || !menu ||
+            modern_menu_key_allowed(c,c.keys[i],mission_objectives)))out.held|=std::uint64_t{1}<<i;
     const auto held=[&](ModernAction a){return (out.held&modern_bit(a))!=0;};
     const int speed=held(ModernAction::move_fast)?127:80;
     out.move={static_cast<std::int8_t>((int(held(ModernAction::move_right))-int(held(ModernAction::move_left)))*speed),
@@ -341,25 +397,28 @@ inline constexpr std::array<std::uint32_t,9> kExpertGuestTable{
     0x2000,0x4000,0x8000,0x8,0x4,0x2,0x1,0x8,0x4};
 // Replay flag bit 7 selects action semantics. Bits 0..2 hold scope actions.
 inline constexpr std::uint8_t kModernActionsFlag=0x80;
-inline std::uint8_t modern_scope_flags(std::uint32_t held) {
+inline std::uint8_t modern_scope_flags(std::uint64_t held) {
     return static_cast<std::uint8_t>(kModernActionsFlag |
         ((held&modern_bit(ModernAction::scope_cycle))?1:0) |
         ((held&modern_bit(ModernAction::scope_increase))?2:0) |
         ((held&modern_bit(ModernAction::scope_decrease))?4:0));
 }
-// Mouse clicks normally belong to menu pointer handling. Floyd's objectives
-// require configured Fire; honor remapping instead of admitting only left click.
-inline bool modern_menu_key_allowed(const ModernControlsConfig& config,int key,bool mission_objectives) {
-    return (key!=1 && key!=2) ||
-        (mission_objectives && key==config.keys[static_cast<std::size_t>(ModernAction::fire)]);
+inline std::uint16_t modern_dpad_buttons(std::uint64_t held) {
+    std::uint16_t buttons=0;
+    if(held&modern_bit(ModernAction::dpad_up))buttons|=0x0800;
+    if(held&modern_bit(ModernAction::dpad_down))buttons|=0x0400;
+    if(held&modern_bit(ModernAction::dpad_left))buttons|=0x0200;
+    if(held&modern_bit(ModernAction::dpad_right))buttons|=0x0100;
+    return buttons;
 }
 inline ControllerPortSample map_modern_actions(const ModernActionSample &input,bool menu,bool can_save=false,bool mission_objectives=false) {
     ControllerPortSample out;out.connected=true;out.x=input.move.x;out.y=input.move.y;
+    out.buttons=modern_dpad_buttons(input.held);
     const auto held=[&](ModernAction a){return (input.held&modern_bit(a))!=0;};
     if(held(ModernAction::pause))out.buttons|=0x1000;
     if(menu) {
         // Movement bindings also navigate menus. Optional non-arrow keyboard
-        // bindings and controller D-pad actions take precedence on their axis.
+        // bindings take precedence on their axis. Native D-pad bits remain independent.
         // This respects remapped movement keys without hard-coding WASD.
         if(held(ModernAction::menu_confirm))out.buttons|=0x8000;
         if(can_save && held(ModernAction::menu_save))out.buttons|=0x2000;
@@ -384,6 +443,7 @@ inline ControllerPortSample map_modern_actions(const ModernActionSample &input,b
 // use the character action table or Modern camera/locomotion adapter.
 inline ControllerPortSample map_modern_race_actions(const ModernActionSample& input) {
     ControllerPortSample out;out.connected=true;out.x=input.move.x;out.y=input.move.y;
+    out.buttons=modern_dpad_buttons(input.held);
     if(input.held&modern_bit(ModernAction::pause))out.buttons|=0x1000;
     if(input.held&modern_bit(ModernAction::fire))out.buttons|=0x2000;
     if(input.held&(modern_bit(ModernAction::jump)|modern_bit(ModernAction::interact)))out.buttons|=0x8000;
@@ -405,6 +465,7 @@ inline ControllerPortSample map_modern_boss_actions(const ModernActionSample &in
 // and Start to join/leave. Movement remains available for native flight.
 inline ControllerPortSample map_modern_floyd_actions(const ModernActionSample& input,bool mission,bool mouse=false,bool flight_inverted=true) {
     ControllerPortSample out;out.connected=true;out.x=input.move.x;out.y=input.move.y;
+    out.buttons=modern_dpad_buttons(input.held);
     if(input.held&modern_bit(ModernAction::pause))out.buttons|=0x1000;
     if(input.held&modern_bit(ModernAction::fire))out.buttons|=0x2000;
     if(mission && mouse) {

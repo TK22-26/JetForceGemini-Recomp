@@ -7,6 +7,9 @@
 #include <cstdio>
 #include <limits>
 namespace jfg {
+// Vulkan surfaces advertise readback separately from color presentation.
+inline std::atomic<bool> vulkan_swapchain_readback_available{false};
+
 enum class RendererOperation { present, acquire, resize };
 enum class RendererLogDecision { unchanged, record, limit };
 // Record first status and changes, not every frame. Each API/operation has an

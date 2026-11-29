@@ -11,6 +11,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <windows.h>
 namespace fs = std::filesystem;
 struct Search {
@@ -49,9 +50,11 @@ std::string read(const fs::path &path) {
 }
 int wmain(int argc, wchar_t **argv) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  if (argc != 4 && argc != 5)
+  const bool expectDeviceRecovery = argc == 6 &&
+      std::wstring_view(argv[5]) == L"--expect-device-recovery";
+  if (argc != 4 && argc != 5 && !expectDeviceRecovery)
     return 2;
-  const bool live = argc == 5;
+  const bool live = argc >= 5;
   const fs::path launcher = argv[1], profile = argv[2];
   std::map<std::string, std::pair<double, double>> coordinates;
   {
@@ -161,23 +164,28 @@ int wmain(int argc, wchar_t **argv) {
       check(GetDpiForWindow(dialog) == GetDpiForWindow(frontend),
             "settings starts at owner monitor DPI");
     };
+    HANDLE dialogProcess = nullptr;
     auto prepareDialog = [&] {
       checkPlacement();
       if (!dialog)
         return;
+      if (dialogProcess) CloseHandle(dialogProcess);
+      DWORD dialogPid = 0;
+      GetWindowThreadProcessId(dialog, &dialogPid);
+      dialogProcess = OpenProcess(SYNCHRONIZE, FALSE, dialogPid);
       const auto dpi = GetDpiForWindow(dialog);
       RECT before{};
       GetClientRect(dialog, &before);
       std::cout << "Initial video client " << before.right << " x "
                 << before.bottom << " dpi=" << dpi << std::endl;
-      RECT frame{0, 0, MulDiv(720, dpi, 96), MulDiv(600, dpi, 96)};
+      RECT frame{0, 0, MulDiv(800, dpi, 96), MulDiv(600, dpi, 96)};
       AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
       SetWindowPos(dialog, nullptr, 20, 20, frame.right - frame.left,
                    frame.bottom - frame.top, SWP_NOZORDER | SWP_NOACTIVATE);
       Sleep(250);
       RECT after{};
       GetClientRect(dialog, &after);
-      check(after.right == MulDiv(720, dpi, 96) &&
+      check(after.right == MulDiv(800, dpi, 96) &&
                 after.bottom == MulDiv(600, dpi, 96),
             "fixture client matches measured RmlUi coordinates");
     };
@@ -194,6 +202,23 @@ int wmain(int argc, wchar_t **argv) {
       check(!IsWindow(dialog) && IsWindowEnabled(frontend) &&
                 (GetPropW(frontend, L"JfgFrontendPause") != nullptr) == expectPause,
             "closing restores owner and honors pause-inactive preference");
+      if (dialogProcess) {
+        check(WaitForSingleObject(dialogProcess, 5000) == WAIT_OBJECT_0,
+              "the separate settings process finished");
+        CloseHandle(dialogProcess);
+        dialogProcess = nullptr;
+      }
+    };
+    HWND initialRender = nullptr;
+    auto appliedMode = [&](jfg::FrameRateMode mode) {
+      if (!live) return;
+      for (unsigned i = 0; i < 200 && initialRender && IsWindow(initialRender); ++i) {
+        const auto v = jfg::live_video::unpack(reinterpret_cast<UINT_PTR>(
+            GetPropW(initialRender, jfg::live_video::applied)));
+        if (v && v->mode == mode && v->fps == 360 && !v->vsync) return;
+        Sleep(25);
+      }
+      check(false, "the original live render child accepted the submitted settings");
     };
     if (dialog) {
       Sleep(300);
@@ -218,7 +243,7 @@ int wmain(int argc, wchar_t **argv) {
         Search renderSearch{0, nullptr, L"JfgPhase8LiveRt64Window"};
         EnumChildWindows(frontend, find_window,
                          reinterpret_cast<LPARAM>(&renderSearch));
-        const HWND render = renderSearch.window;
+        const HWND render = initialRender = renderSearch.window;
         check(render != nullptr, "live render child available for aspect changes");
         if (render) {
           const auto oldWidth = reinterpret_cast<WPARAM>(
@@ -260,9 +285,12 @@ int wmain(int argc, wchar_t **argv) {
         const LPARAM position =
             MAKELPARAM(int(std::lround(found->second.first * dpi)),
                        int(std::lround(found->second.second * dpi)));
-        SendMessageW(dialog, WM_MOUSEMOVE, 0, position);
-        SendMessageW(dialog, WM_LBUTTONDOWN, MK_LBUTTON, position);
-        SendMessageW(dialog, WM_LBUTTONUP, 0, position);
+        // Queue the complete click on the inactive test desktop. Mixing
+        // synchronous clicks with OS-generated hover/leave messages lets
+        // the physical cursor interrupt this synthetic gesture.
+        PostMessageW(dialog, WM_MOUSEMOVE, 0, position);
+        PostMessageW(dialog, WM_LBUTTONDOWN, MK_LBUTTON, position);
+        PostMessageW(dialog, WM_LBUTTONUP, 0, position);
         Sleep(100);
       };
       auto reopen = [&] {
@@ -271,8 +299,10 @@ int wmain(int argc, wchar_t **argv) {
         check(dialog != nullptr, "settings reopens after accepting Apply");
         prepareDialog();
       };
+      click("video-tab-framerate");
       click("video-custom");
       click("video-preset-360");
+      click("video-tab-rendering");
       click("video-vsync");
       click("video-apply");
       waitClosed();
@@ -280,6 +310,44 @@ int wmain(int argc, wchar_t **argv) {
       check(saved && saved->mode == jfg::FrameRateMode::custom &&
                 saved->fps == 360 && !saved->vsync,
             "actual RmlUi Apply persists custom FPS and VSync");
+      appliedMode(jfg::FrameRateMode::custom);
+      if (live && initialRender && saved) {
+        const auto sequence = reinterpret_cast<UINT_PTR>(GetPropW(initialRender, jfg::live_video::applied)) >> 17;
+        const auto original = saved->graphics_api;
+        const auto beforeDevice = reinterpret_cast<UINT_PTR>(GetPropW(initialRender, jfg::live_video::backend));
+        const auto requested = beforeDevice == unsigned(jfg::GraphicsApi::vulkan)
+            ? jfg::GraphicsApi::d3d12 : jfg::GraphicsApi::vulkan;
+        reopen();
+        click("video-tab-rendering");
+        click("video-api");
+        const int delta = int(requested) - int(original);
+        for (int i = 0; i < std::abs(delta); ++i) {
+          const WPARAM key = delta > 0 ? VK_DOWN : VK_UP;
+          SendMessageW(dialog, WM_KEYDOWN, key, 0);
+          SendMessageW(dialog, WM_KEYUP, key, 0);
+        }
+        SendMessageW(dialog, WM_KEYDOWN, VK_RETURN, 0);
+        SendMessageW(dialog, WM_KEYUP, VK_RETURN, 0);
+        click("video-apply");
+        waitClosed();
+        bool acknowledged = false;
+        for (unsigned i = 0; i < 400 && IsWindow(initialRender); ++i) {
+          const auto raw = reinterpret_cast<UINT_PTR>(GetPropW(initialRender, jfg::live_video::applied));
+          const auto effective = jfg::live_video::unpack(raw);
+          const auto stored = jfg::load_video_settings(profile / L"video.ini");
+          const auto device = reinterpret_cast<UINT_PTR>(GetPropW(initialRender, jfg::live_video::backend));
+          if ((raw >> 17) != sequence && effective && stored && stored->graphics_api == effective->graphics_api &&
+              effective->graphics_api == (expectDeviceRecovery ? original : requested) &&
+              device == (expectDeviceRecovery ? beforeDevice : unsigned(requested))) {
+            acknowledged = true;
+            break;
+          }
+          Sleep(50);
+        }
+        check(acknowledged, expectDeviceRecovery
+            ? "failed device switch restored and persisted the previous preference"
+            : "requested device became active and its preference was persisted");
+      }
       if (saved)
         std::cout << "After Apply: " << jfg::serialize_video_settings(*saved);
       reopen();
@@ -301,6 +369,7 @@ int wmain(int argc, wchar_t **argv) {
             "windowed applies without game restart");
       reopen();
       const auto before = read(profile / L"video.ini");
+      click("video-tab-framerate");
       click("video-unlimited");
       click("video-cancel");
       waitClosed();
@@ -322,6 +391,7 @@ int wmain(int argc, wchar_t **argv) {
       check(dialog != nullptr, "RmlUi settings reopen");
       if (dialog) {
         prepareDialog();
+        click("video-tab-framerate");
         click("video-unlimited");
         click("video-apply");
         waitClosed();
@@ -330,6 +400,7 @@ int wmain(int argc, wchar_t **argv) {
       check(saved && saved->mode == jfg::FrameRateMode::unlimited &&
                 saved->fps == 360 && !saved->vsync,
             "Apply persists Unlimited with remembered custom cap");
+      appliedMode(jfg::FrameRateMode::unlimited);
       // Verify recovery if only the supervised settings process fails.
       PostMessageW(frontend, WM_COMMAND, 116, 0);
       dialog = wait_window(desktop, 0, L"Video Settings", L"JfgRmlLiveTool");
@@ -378,6 +449,7 @@ int wmain(int argc, wchar_t **argv) {
         }
       }
     }
+    if (dialogProcess) CloseHandle(dialogProcess);
     PostMessageW(frontend, WM_CLOSE, 0, 0);
   }
   const DWORD ended = WaitForSingleObject(child.hProcess, 10000);

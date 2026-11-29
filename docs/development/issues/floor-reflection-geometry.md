@@ -1,6 +1,6 @@
 # GH-047: Floor reflection cadence and missing reflected geometry
 
-- Status: fixed in develop; owner acceptance reaffirmed 2026-11-08; unreleased.
+- Status: owner-approved reflected geometry and motion corrections released in v1.5.0; approved reply posted and GitHub issue closed on 2026-11-09, with reopening offered if either symptom persists.
 - Report: [GitHub #47](https://github.com/TK22-26/JetForceGemini-Recomp/issues/47).
 - Owner follow-up: 2026-10-25, after development commit d98d7fc; reaffirmed fixed 2026-11-08.
 - Severity: visible rendering defect; no gameplay failure reported.
@@ -12,10 +12,22 @@ restores the reflected geometry, and separate reflected skeletal animation histo
 provides smooth motion without corrupting ordinary actor history. This reaffirms
 the October 25 acceptance and retained automated verification.
 
-No further owner sign-off is required for #47 in the current review. Release
-delivery and any GitHub issue disposition remain separate from the completed fix.
+Both corrections are released in
+[v1.5.0](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.0).
+On November 9 the owner approved the reply and closure, specifically requesting
+that the reply also mention incorrect character culling. The
+[posted reply](https://github.com/TK22-26/JetForceGemini-Recomp/issues/47#issuecomment-6734744212)
+describes smooth high-frame-rate reflections and the correction for apparent
+missing parts of reflected characters. GitHub closure was verified; the reporter
+was invited to comment with the location and character if either symptom remains,
+and the owner will reopen it.
+
 No additional route, character or regional testing is inferred from this update.
-The historical PR #59 comparison below does not reopen the accepted correction.
+The independent PR #59 validation below records an additional negative-viewport
+compatibility defect and an isolated tested candidate. It does not revoke the
+accepted visual correction
+or constitute approval of that PR. Earlier unreleased and pending-approval entries
+below retain their historical context.
 
 ## Symptoms and reproduction
 
@@ -187,3 +199,127 @@ merge the older main-based patch or claim it is needed for the already accepted
 reflection visuals. GitHub reports mergeable against main but blocked, with no
 submitted review or reported checks; the precise block reason is unestablished.
 Existing owner acceptance and pending reporter/release status remain unchanged.
+
+## Post-release PR #59 review, 2026-11-09
+
+Re-read the complete PR diff at unchanged head
+`b075dd46101c2fbeb3fa82a8e036a4004f123bba` against current published `main`
+`3bbef565de1302f6489c9dfd0fc15525621fbd6a`. GitHub now reports merge conflicts,
+with no submitted reviews or reported checks. This supersedes the November 4
+mergeability observation, not its retained source findings.
+
+Current `src/renderer/rt64_f3ddkr.cpp` already retains guest geometry state,
+resets it per task and preserves double-sided triangles while reversing mirrored
+face culling. It also retains the separately implemented reflection animation
+history. The owner-approved visual remedy is now released in v1.5.0.
+
+The remaining algorithm difference is negative viewport X scale: current code
+combines viewport sign with the mirror bit, while the PR uses only the mirror
+bit. `tests/renderer/rt64_f3ddkr_texture_tests.cpp` covers both negative-viewport
+cases, but those expectations alone cannot settle the original-microcode rule.
+No new game defect or microcode equivalence was established by this review.
+
+Recommendation: close this PR as substantially superseded by the released fix,
+acknowledging the contributor's independent investigation. Preserve the viewport
+question for a narrowly scoped follow-up supported by original-microcode or
+reference-render evidence; do not require a wholesale rebase of the old fix.
+
+This was a source/document review only. The production guard remains enabled;
+the existing high-refresh investigation is shelved with zero remaining normal
+attempts/activity. No build, test, replay, guard mutation, code change, merge,
+remote review, contributor message or PR closure was performed.
+
+
+## Independent PR #59 validation, 2026-11-09
+
+**Current recommendation: retain and adapt the PR's culling correction.** This
+execution-backed finding supersedes the earlier closure recommendation above.
+The owner requested independent research and explicitly approved a two-hour
+continuation of the same production investigation. The guard stayed enabled;
+original roots and counters were preserved. No PR comment, review, merge,
+closure, commit or release was performed.
+
+**New limitation:** released v1.5.0/current main `3bbef565de1302f6489c9dfd0fc15525621fbd6a`
+selects the wrong winding for single-sided DMA triangles with negative viewport
+X scale. Severity: medium rendering compatibility defect, reproduced in command
+fixtures; no new affected gameplay location has been reproduced. Prior owner
+acceptance of the normal reflection surfaces and animation remains valid in its
+recorded scope. Positive viewport and double-sided cases retain their behavior.
+
+### Independent source and execution evidence
+
+- Read the original guest reflection commands and disassembled the original RSP
+  bytes, rather than treating the PR description or existing tests as an oracle.
+  The per-triangle update at IMEM `0x1754` through `0x1770` controls back culling
+  from flag `0x40`, preserving the guest front bit. Triangle setup uses that
+  front bit to redirect the single-sided test; double-sided triangles stay
+  uncullable. Its determinant uses already-transformed screen coordinates.
+- [GLideN64's DMA handler](https://github.com/gonetz/GLideN64/blob/master/src/gSP.cpp)
+  explains the inherited viewport-sign rule, but is not independent proof of JFG
+  hardware behavior. The pinned
+  [RT64 winding implementation](https://github.com/rt64/rt64/blob/5473732a822a4423b5696e7cb18fecc425a59875/src/hle/rt64_rsp.cpp)
+  already incorporates viewport scale into screen positions and swaps triangle
+  indices for front culling. Applying the viewport sign again in our adapter
+  selects the opposite face for a negative scale.
+- Executed the untouched original triangle-mode and triangle-setup instructions
+  using the scalar/vector handlers from
+  [CXD4 revision 00906a9](https://github.com/mupen64plus/mupen64plus-rsp-cxd4/tree/00906a92641c540a64e4e7505012157315314810).
+  Two instruction-fetch observation hooks stop at bounded entry/exit points;
+  instruction semantics were unchanged. This is original-microcode execution
+  with synthetic post-transform vertex-cache inputs, not a full game or RDP run.
+- All 48 nondegenerate, unclipped cases cover six vertex orders, both viewport
+  signs, both guest mirror-bit states and both triangle sidedness flags.
+  **PR rule: 0 mismatches; current rule: 12 mismatches.** All disagreements are
+  single-sided negative-viewport cases. Degenerate/clipped geometry, full vertex
+  transformation and hardware timing are outside this oracle's scope.
+- Verified the original 4,752-byte code and 2,048-byte constant-data blobs are
+  byte-identical in USA, PAL and Japanese ROMs. SHA-256:
+  code `41c7f6dc9ff906d876bc858b36a0ddb0b78313f53b2a2df8a740f66c8af406d4`;
+  data `0763ee36082c69cc8328261c700deb0ff13682f56c2bfeffada97433600333ac`.
+  This establishes shared code, not regional gameplay validation.
+
+### Isolated candidate and regression result
+
+A detached worktree at the current main commit retains our existing guest-mode
+tracking, task reset and reflected animation history. The candidate only removes
+the second viewport-sign adjustment and updates the two incorrect expectations.
+A new fixture passes actual matrices, vertices and DMA commands through the
+adapter and checks emitted index order/screen-space winding against the 48
+independent reference decisions. Running with interpolation on/off and framebuffer
+widths 16/320 gives **192 cases: baseline 48 disagreements, candidate zero**.
+The existing baseline texture suite passes despite encoding the wrong rule;
+the final corrected fixture and complete renderer texture suite also pass.
+
+Private evidence ID: `pr59-validation-20261109-owner2h`, including
+`ucode-provenance.json`, `oracle-source-receipt-v2.json`, `oracle-cases-v2.json`,
+`regional-ucode-comparison.json`, both adapter comparison receipts,
+`adapter-final-validation.json`, `pr59-candidate.patch`, and build/test logs.
+The initial interpreter harness failed to link its external callback; the initial
+adapter probe used the wrong RT64 matrix member name. Both were corrected and
+their failures retained. The first dependent candidate step stopped at its failed
+prerequisite without applying changes. None is a game/runtime failure.
+
+**Status: verified in focused tests; private candidate, awaiting gameplay visual
+validation and integration.** No production code in the owner's checkout changed.
+The contributor's exact old-base PR was not built unchanged. Before merging an
+adapted PR, retest Mizar's Palace and SS Anubis with ordinary/reflected characters,
+Original/high-refresh presentation and both render backends. The CPU fixtures do
+not claim GPU output or live visual acceptance.
+
+Lesson: tests that repeat an implementation's cull-mode choice can preserve its
+mistake. Keep reference-derived screen-winding decisions and original guest state
+separate from host-derived per-triangle geometry state.
+
+## Owner-approved PR #59 comment, 2026-11-10 UTC
+
+The owner explicitly approved posting the revised contributor follow-up.
+The [posted comment](https://github.com/TK22-26/JetForceGemini-Recomp/pull/59#issuecomment-6755290460)
+reports the scoped microcode and adapter results, requests a rebase preserving
+existing state tracking and reflection animation, and asks the contributor to
+verify Mizar's Palace and SS Anubis on D3D12/Vulkan with Original/high-refresh
+presentation. It asks for results and any untested combinations.
+
+The remote body was read back and matched against the approved UTF-8 text,
+normalizing line endings and the terminal newline only. PR #59 remains open;
+no merge, formal review approval, new test or release occurred. The isolated
+candidate and pending gameplay/GPU validation retain their status above.

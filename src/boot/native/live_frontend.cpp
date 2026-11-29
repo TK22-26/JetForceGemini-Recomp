@@ -113,8 +113,11 @@ void service_live_window(State &state) {
     state.gameplay_trace.event("display-canvas",{state.vi_retraces,320U,widescreen?180U:240U});
   }
   const auto frontend = state.native_window ? GetAncestor(static_cast<HWND>(state.native_window), GA_ROOT) : nullptr;
+  service_live_video(state);
   bool frontend_paused = false;
-  while (!state.exit_requested && frontend && IsWindow(frontend) &&
+  // Let the emulated SP/DP deliver any in-flight completion before parking.
+  // The paused renderer can then replace its device without advancing a field.
+  while (state.pending_graphics_tasks.empty() && !state.exit_requested && frontend && IsWindow(frontend) &&
          GetPropW(frontend, L"JfgFrontendPause") != nullptr) {
     if (!frontend_paused) {
       if (state.diagnostic_host_clock &&
@@ -137,6 +140,7 @@ void service_live_window(State &state) {
     }
     state.pc_wheel.add(input.wheel);
   }
+    service_live_video(state);
     service_navigation_inventory_requests(state,true);
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }

@@ -25,7 +25,7 @@ See [GH-033](../development/issues/github-modern-controls-side-roll.md).
 
 The native controller window follows the owner's Idea 3 refined prototype
 in RmlUi. It offers Modern Controls alongside the original Controller Mapping
-editor. Selecting Modern Controls enables its experimental gameplay; selecting
+editor. Selecting Modern Controls enables its gameplay behavior; selecting
 Controller Mapping uses the original game inputs. Both layouts retain full rebinding. Runtime qualification and the local preview are
 recorded in [PC controls](pc-controls.md).
 
@@ -369,6 +369,8 @@ instructions and actual save errors remain visible. The device header uses a
 compact connected pill, Change device with chevron, and Remove; reported device
 names/family labels are retained rather than inventing a hardware model.
 Symbol labels/dropdowns and the square action-picker close button are centered.
+Clear-binding buttons use an 8 dp antialiased cross within a 28 dp hit target.
+Hovering brightens the same glyph.
 
 JFG_UI_BUILD_TESTS also builds jfg_controller_mapping_ui_tests. Like the modern
 fixture, it takes a new output directory and uses an offscreen, nonactivating
@@ -380,3 +382,11 @@ visible text children, preventing RmlUi flex labels from silently collapsing.
 Retained capture profiles may keep older menu bindings despite a source merge. [INPUT-008](../development/issues/modern-capture-profile-defaults.md) records the current owner report and preference/default distinction.
 
 The initial Menus & dialogue card fixed hidden saved bindings but was superseded at the owner's request. Confirm, Back, Save and new keyboard inputs now appear in Keys, while Mouse/WASD remain at the left. Shared E shows Interact + Confirm and persists both actions. Modern arrow bindings are retired. The revised native UI suite passes 772 checks, and 155 core checks cover migration and context behavior. The local preview is updated; see [INPUT-008](../development/issues/modern-capture-profile-defaults.md) and [qualification](../../evidence/unified-modern-keys.json).
+
+The v1.5.1 hotfix removes the Experimental badge and explanatory note from
+Modern Controls. The existing selection and saved profiles are unchanged.
+See the [hotfix qualification](../releases/qualification-1.5.1.md).
+
+## Weapon shortcuts in the development build
+
+The development build adds four **N64 D-pad** actions for Modern controllers and 15 named **Select weapon** actions for keyboard. The number row selects owned items directly. The original Weapons menu handles controller assignment. Existing profiles keep custom bindings when a new default would conflict. [Controls and defaults](pc-controls.md#weapon-shortcuts-in-the-development-build).

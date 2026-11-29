@@ -7,10 +7,11 @@
 
 namespace jfg::frontend {
 // An HWND swap chain cannot composite over the hosted game child. Present only
-// the UI panel's pixels in an owned popup, keeping the game window visible.
+// the UI panel's pixels over the game, using a child for combined settings.
 // Both surfaces use the same device/context and the same RmlUi layout/input.
 class FallbackOverlay {
     HWND window_ = nullptr;
+    bool embedded_ = false;
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_;
     int width_ = 0, height_ = 0;
     static void checked(HRESULT result) {
@@ -20,7 +21,7 @@ class FallbackOverlay {
         if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
         if (message == WM_ERASEBKGND) return 1;
         if (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) {
-            HWND owner = GetWindow(window, GW_OWNER);
+            HWND owner = GetParent(window); // Parent for a child, owner for a popup.
             if (message != WM_MOUSEWHEEL && message != WM_MOUSEHWHEEL) {
                 POINT point{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
                 MapWindowPoints(window, owner, &point, 1);
@@ -39,10 +40,16 @@ public:
     IDXGISwapChain1* swapChain() const { return swap_.Get(); }
     void hide() { if (window_ && IsWindowVisible(window_)) ShowWindow(window_, SW_HIDE); }
     void present(HWND owner, ID3D11Device* device, ID3D11DeviceContext* gpu,
-                 ID3D11Resource* source, const RECT& bounds) {
+                 ID3D11Resource* source, const RECT& bounds, bool embedded = false) {
         const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
         if (width <= 0 || height <= 0) { hide(); return; }
+        if (window_ && embedded != embedded_) {
+            swap_.Reset();
+            DestroyWindow(window_);
+            window_ = nullptr;
+        }
         if (!window_) {
+            embedded_ = embedded;
             WNDCLASSW cls{};
             cls.hInstance = GetModuleHandleW(nullptr);
             cls.lpfnWndProc = procedure;
@@ -50,8 +57,8 @@ public:
             cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
             if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
                 throw std::runtime_error("Cannot register launcher overlay");
-            window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                cls.lpszClassName, L"JFG launcher panel", WS_POPUP,
+            window_ = CreateWindowExW(WS_EX_NOACTIVATE | (embedded ? 0 : WS_EX_TOOLWINDOW),
+                cls.lpszClassName, L"JFG launcher panel", embedded ? WS_CHILD : WS_POPUP,
                 0, 0, width, height, owner, nullptr, cls.hInstance, nullptr);
             if (!window_) throw std::runtime_error("Cannot create launcher overlay");
             Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
@@ -82,9 +89,9 @@ public:
                            static_cast<UINT>(bounds.right), static_cast<UINT>(bounds.bottom), 1};
         gpu->CopySubresourceRegion(destination.Get(), 0, 0, 0, 0, source, 0, &box);
         POINT origin{bounds.left, bounds.top};
-        ClientToScreen(owner, &origin);
-        SetWindowPos(window_, nullptr, origin.x, origin.y, width, height,
-                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (!embedded) ClientToScreen(owner, &origin);
+        SetWindowPos(window_, HWND_TOP, origin.x, origin.y, width, height,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW | (embedded ? 0 : SWP_NOZORDER));
         checked(swap_->Present(0, 0));
     }
 };

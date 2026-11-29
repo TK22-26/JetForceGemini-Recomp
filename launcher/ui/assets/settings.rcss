@@ -1,4 +1,7 @@
 #video-content { padding: 24dp; }
+.section { margin-bottom: 10dp; }
+.game-option { flex: 1; }
+#settings-bug-fixes { min-width: 64dp; }
 .storage-location { padding: 10dp 0 16dp; border-top: 1dp #1a2133; }
 #settings-location { padding-top: 5dp; color: #ffb637; font-size: 14dp; word-break: break-all; }
 #settings-change { display: inline-flex; }

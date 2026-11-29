@@ -15,8 +15,8 @@
 
 namespace jfg::frontend {
 namespace {
-constexpr wchar_t restart_note[] =
-    L"Rendering changes apply the next time you start the game.";
+constexpr wchar_t apply_note[] =
+    L"Choose Apply to use these settings.";
 void selection(HWND window, int id, int value) {
   SendDlgItemMessageW(window, id, CB_SETCURSEL, static_cast<WPARAM>(value), 0);
 }
@@ -49,6 +49,7 @@ bool apply(HWND window, VideoDialogModel &model) {
       static_cast<unsigned>(selection(window, IDC_VIDEO_WINDOW_SIZE));
   candidate.pause_inactive =
       IsDlgButtonChecked(window, IDC_VIDEO_PAUSE) == BST_CHECKED;
+  candidate.rendering.weapon_shortcuts = IsDlgButtonChecked(window, IDC_VIDEO_WEAPON_SHORTCUTS) == BST_CHECKED;
   candidate.rendering.vsync =
       IsDlgButtonChecked(window, IDC_VIDEO_VSYNC) == BST_CHECKED;
   const int mode = selection(window, IDC_VIDEO_FRAME_MODE);
@@ -80,7 +81,7 @@ bool apply(HWND window, VideoDialogModel &model) {
   }
   model.settings = candidate;
   EnableWindow(GetDlgItem(window, IDC_VIDEO_APPLY), FALSE);
-  SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, restart_note);
+  SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, apply_note);
   return true;
 }
 INT_PTR CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
@@ -108,6 +109,7 @@ INT_PTR CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
     CheckDlgButton(window, IDC_VIDEO_PAUSE,
                    model->settings.pause_inactive ? BST_CHECKED
                                                   : BST_UNCHECKED);
+    CheckDlgButton(window, IDC_VIDEO_WEAPON_SHORTCUTS, model->settings.rendering.weapon_shortcuts ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(window, IDC_VIDEO_VSYNC,
                    model->settings.rendering.vsync ? BST_CHECKED
                                                    : BST_UNCHECKED);
@@ -189,7 +191,7 @@ INT_PTR CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
                               fps);
       }
       EnableWindow(GetDlgItem(window, IDC_VIDEO_APPLY), TRUE);
-      SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, restart_note);
+      SetDlgItemTextW(window, IDC_VIDEO_MESSAGE, apply_note);
       return TRUE;
     }
   }

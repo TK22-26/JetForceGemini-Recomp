@@ -4,6 +4,7 @@
 #include <shobjidl.h>
 #include <algorithm>
 #include <functional>
+#include <cstdint>
 #include <string>
 namespace jfg_storage {
 inline std::filesystem::path choose_directory(HWND owner,const std::filesystem::path& current) {
@@ -38,7 +39,7 @@ inline std::filesystem::path choose_directory(HWND owner,const std::filesystem::
 struct Ui final : Rml::EventListener {
   HWND window=nullptr, owner=nullptr;
   Rml::ElementDocument* doc=nullptr;
-  bool locked=false, custom=false;
+  bool locked=false, custom=false, originalBugFixes=true;
   std::filesystem::path location;
   std::string error;
   std::function<std::filesystem::path(HWND,const std::filesystem::path&)> pickFolder=choose_directory;
@@ -48,6 +49,8 @@ struct Ui final : Rml::EventListener {
     DWORD_PTR state=0;
     if(!IsWindow(owner) || !SendMessageTimeoutW(owner,jfg::frontend::kStorageState,0,0,SMTO_ABORTIFHUNG,1000,&state))
       locked=true;
+    if (locked) el("settings-bug-fixes")->SetAttribute("disabled",true);
+    originalBugFixes = !(state & jfg::frontend::kOriginalBugFixesOff);
     locked=locked||(state&2)!=0;custom=(state&4)!=0;
     wchar_t root[32768]{};
     const auto count=GetEnvironmentVariableW(L"JFG_DATA_ROOT",root,32768);
@@ -61,6 +64,8 @@ struct Ui final : Rml::EventListener {
       if(c==u8'&')label+="&amp;";else if(c==u8'<')label+="&lt;";
       else if(c==u8'>')label+="&gt;";else label+=static_cast<char>(c);
     }
+    el("settings-bug-fixes")->SetInnerRML(originalBugFixes ? "<span>On</span>" : "<span>Off</span>");
+    el("settings-bug-fixes")->SetAttribute("aria-pressed", originalBugFixes ? "true" : "false");
     el("settings-location")->SetInnerRML(label);
     el("settings-note")->SetInnerRML(custom
       ?"This shortcut uses a custom profile. Open the launcher directly to change folders."
@@ -77,6 +82,15 @@ struct Ui final : Rml::EventListener {
     if(!target||target->HasAttribute("disabled"))return;
     auto id=target->GetId();
     if(id=="settings-done")PostMessageW(window,WM_CLOSE,0,0);
+    else if (id == "settings-bug-fixes") {
+      std::uint32_t next = !originalBugFixes;
+      COPYDATASTRUCT packet{jfg::frontend::kOriginalBugFixesApply, sizeof(next), &next};
+      if (SendMessageW(owner, WM_COPYDATA, reinterpret_cast<WPARAM>(window), reinterpret_cast<LPARAM>(&packet))) {
+        originalBugFixes = next != 0;
+        error.clear();
+      } else error = "Could not save the native bug setting.";
+      refresh();
+    }
     else if(id=="settings-change") {
       try {
         const auto selected=pickFolder(window,location);

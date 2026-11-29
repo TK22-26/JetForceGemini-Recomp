@@ -3,9 +3,14 @@
 #include "jfg/runtime/snapshot_copy.hpp"
 #include "jfg/renderer/rt64_shell.hpp"
 #include "jfg/runtime/support_log.hpp"
+#include "jfg/renderer/shadow_settings.hpp"
 #include "jfg/renderer/native_blur.hpp"
+#include "jfg/renderer/rain_presentation.hpp"
+#include "jfg/renderer/reticle_presentation.hpp"
 #include "jfg/renderer/native_blur_mode.hpp"
 #include "jfg/renderer/blur_source_audit.hpp"
+#include "jfg/renderer/frame_diagnostics_state.hpp"
+#include "jfg/renderer/renderer_diagnostics.hpp"
 #include "jfg/renderer/presentation_policy.hpp"
 #include "jfg/renderer/vi_presentation.hpp"
 #include "jfg/renderer/interpolation_bridge.hpp"
@@ -208,7 +213,11 @@ void capture_deinit() {
     }
     const std::scoped_lock lock(context->mutex);
     context->diagnostics.release_graphics();
+    // The Vulkan allocator belongs to the retiring device.
+    context->readback.reset();
     release_cpu_overlays();
+    rain::reset_rain_history();
+    reticle::reset();
     auto* timing_hook = &context->framebuffer_gpu_hook;
     (void)rt64_gpu_timing_hook.compare_exchange_strong(timing_hook, nullptr);
     context->framebuffer_gpu_queries.reset();
@@ -337,7 +346,9 @@ void CaptureContext::draw(
             static_cast<std::uint32_t>(texture_index));
         width = application->swapChain->getWidth();
         height = application->swapChain->getHeight();
-        if (texture == nullptr || width == 0U || height == 0U) {
+        if (texture == nullptr || width == 0U || height == 0U ||
+            (application->chosenGraphicsAPI == RT64::UserConfiguration::GraphicsAPI::Vulkan &&
+             !vulkan_swapchain_readback_available.load(std::memory_order_relaxed))) {
             failed = true;
             return;
         }
@@ -435,6 +446,9 @@ struct Rt64Shell::Impl {
     bool cpu_writeback = false;
     bool cpu_mask_writeback = false;
     bool writeback_pending = false;
+    bool writeback_staged = false;
+    std::vector<std::byte> staged_rdram;
+    std::vector<Rt64RdramRange> staged_ranges;
     std::vector<Rt64RdramRange> writeback_ranges;
     std::vector<Rt64RdramRange> last_writeback_ranges;
     std::uint64_t snapshot_generation = 0U;
@@ -789,6 +803,51 @@ Rt64Shell::Rt64Shell(std::unique_ptr<Impl> impl) noexcept
 
 Rt64Shell::~Rt64Shell() = default;
 
+static void configure_presentation(RT64::Application& app, unsigned cap, bool unlimited, bool vsync) {
+    using Refresh = RT64::UserConfiguration::RefreshRate;
+    using Buffering = RT64::EnhancementConfiguration::Presentation::Mode;
+    const bool interpolate = cap != 0 || unlimited;
+    app.userConfig.refreshRate = interpolate ? Refresh::Manual : Refresh::Original;
+    app.userConfig.refreshRateTarget = cap ? static_cast<int>(cap) : 60;
+    app.enhancementConfig.presentation.mode = interpolate ? Buffering::SkipBuffering : Buffering::Console;
+    configure_presentation_policy(vsync, unlimited);
+}
+
+GraphicsApi Rt64Shell::active_graphics_api() const noexcept {
+    using Api = RT64::UserConfiguration::GraphicsAPI;
+    switch (impl_->application->chosenGraphicsAPI) {
+    case Api::D3D12: return GraphicsApi::d3d12;
+    case Api::Vulkan: return GraphicsApi::vulkan;
+    default: return GraphicsApi::automatic;
+    }
+}
+
+void Rt64Shell::wait_for_submitted_frames() {
+    auto& app = *impl_->application;
+    app.workloadQueue->waitForWorkloadId(app.state->workloadId);
+    app.presentQueue->waitForPresentId(app.state->presentId);
+    app.workloadQueue->waitForIdle();
+    app.presentQueue->waitForIdle();
+}
+
+void Rt64Shell::set_presentation(const VideoSettings& previous, const VideoSettings& next) {
+    const auto cap = next.mode == FrameRateMode::custom ? next.fps : 0U;
+    const bool unlimited = next.mode == FrameRateMode::unlimited;
+    if (previous.mode == next.mode && previous.vsync == next.vsync &&
+        (next.mode != FrameRateMode::custom || previous.fps == next.fps)) return;
+    auto& app = *impl_->application;
+    if ((previous.mode == FrameRateMode::original) != (next.mode == FrameRateMode::original)) {
+        impl_->f3ddkr->reset_interpolation(cap || unlimited);
+    }
+    configure_presentation(app, cap, unlimited, next.vsync);
+    app.updateUserConfig(false);
+    app.updateEnhancementConfig();
+    impl_->capture->diagnostics.set_interpolated(cap || unlimited);
+    device_field_queue().observe(0, frame_clock_us());
+    if (blur_source_audit_enabled()) blur_source_audit().configure(cap, unlimited, next.vsync);
+}
+
+
 Rt64ShellError Rt64Shell::replace_rdram_snapshot(
     const std::span<const std::byte> rdram,
     const Rt64MemoryLayout layout) noexcept {
@@ -796,7 +855,7 @@ Rt64ShellError Rt64Shell::replace_rdram_snapshot(
         impl_->application == nullptr) {
         return Rt64ShellError::not_initialized;
     }
-    if (impl_->writeback_pending)
+    if ((impl_->writeback_pending || impl_->writeback_staged))
         return Rt64ShellError::conflicting_cpu_write;
     // Full CPU writeback completes before another task is admitted. At this
     // boundary guest RAM contains both CPU writes and committed GPU results.
@@ -868,7 +927,7 @@ Rt64ShellError Rt64Shell::replace_rdram_snapshot_delta(
     if (!impl_ || !impl_->initialized || !impl_->application || !impl_->cpu_writeback ||
         layout != Rt64MemoryLayout::host_word_swapped)
         return replace_rdram_snapshot(rdram, layout);
-    if (impl_->writeback_pending) return Rt64ShellError::conflicting_cpu_write;
+    if ((impl_->writeback_pending || impl_->writeback_staged)) return Rt64ShellError::conflicting_cpu_write;
     const auto copied = copy_rt64_rdram_snapshot_delta(rdram,
         std::as_writable_bytes(std::span(impl_->rdram)), base_generation,
         impl_->snapshot_generation, changed, impl_->last_writeback_ranges);
@@ -1006,26 +1065,23 @@ std::unique_ptr<Rt64Shell> Rt64Shell::create(
         using Api = RT64::UserConfiguration::GraphicsAPI;
         impl->application->userConfig.graphicsAPI = configuration.graphics_api == GraphicsApi::d3d12 ? Api::D3D12
             : configuration.graphics_api == GraphicsApi::vulkan ? Api::Vulkan : Api::Automatic;
+#if defined(_WIN32)
+        // Compare the driver's periodic idle dispatch with normal scene work.
+        // This control changes only the RT64 keep-alive worker.
+        char keep_alive[2]{};
+        if (GetEnvironmentVariableA("JFG_DIAGNOSTIC_GPU_KEEPALIVE", keep_alive, 2U) == 1U &&
+            keep_alive[0] == '0')
+            impl->application->userConfig.idleWorkActive = false;
+#endif
         impl->application->userConfig.developerMode =
             configuration.developer_mode;
         // JFG draws CPU overlays into the buffer selected by the N64 VI.
         // Skipping to a newer rendered buffer can display it before those edits.
-        impl->application->enhancementConfig.presentation.mode =
-            RT64::EnhancementConfiguration::Presentation::Mode::Console;
-        jfg::configure_presentation_policy(configuration.vsync, configuration.unlimited_presentation);
+        configure_presentation(*impl->application, configuration.experimental_refresh_rate,
+            configuration.unlimited_presentation, configuration.vsync);
         if (blur_source_audit_enabled())
             blur_source_audit().configure(configuration.experimental_refresh_rate,
                 configuration.unlimited_presentation, configuration.vsync);
-        if (configuration.unlimited_presentation || (configuration.experimental_refresh_rate >= 60U &&
-            configuration.experimental_refresh_rate <= 1000U)) {
-            impl->application->userConfig.refreshRate =
-                RT64::UserConfiguration::RefreshRate::Manual;
-            impl->application->userConfig.refreshRateTarget =
-                static_cast<int>(configuration.unlimited_presentation ? 60U : configuration.experimental_refresh_rate);
-            // Prototype: CPU-composited overlays need separate qualification.
-            impl->application->enhancementConfig.presentation.mode =
-                RT64::EnhancementConfiguration::Presentation::Mode::SkipBuffering;
-        }
         impl->setup_started = true;
         const Rt64ShellError result = setup_error(
             impl->application->setup(configuration.window_thread_id));
@@ -1076,7 +1132,7 @@ Rt64ShellError Rt64Shell::submit(const Rt64GraphicsTask& task) noexcept {
 
     try {
         RT64::Application& application = *impl_->application;
-        if (impl_->writeback_pending)
+        if (impl_->writeback_pending || impl_->writeback_staged)
             return Rt64ShellError::conflicting_cpu_write;
         const auto previous_write = application.state->framebufferManager.writeTimestamp;
         impl_->writeback_ranges.clear();
@@ -1156,8 +1212,7 @@ Rt64ShellError Rt64Shell::submit(const Rt64GraphicsTask& task) noexcept {
                 }
             }
         }
-        application.state->checkRDRAM();
-        preserve_cpu_overlay(*application.state, task.vi_tick);
+        check_rdram_and_preserve_cpu_overlay(*application.state, task.vi_tick);
         if (jfg::interpolation_trace_enabled()) {
             for (const auto &op : application.state->drawFbOperations) {
                 if (op.type != RT64::FramebufferOperation::Type::WriteChanges) continue;
@@ -1188,6 +1243,15 @@ Rt64ShellError Rt64Shell::submit(const Rt64GraphicsTask& task) noexcept {
                     framebuffer.siz == G_IM_SIZ_8b;
                 if (framebuffer.lastWriteTimestamp > previous_write &&
                     (impl_->cpu_writeback || cpu_mask)) {
+                    if (task.presentation_scene && impl_->application->enhancementConfig.presentation.mode ==
+                            RT64::EnhancementConfiguration::Presentation::Mode::SkipBuffering &&
+                        framebuffer.lastWriteType == RT64::Framebuffer::Type::Color &&
+                        framebuffer.lastWriteFmt == G_IM_FMT_RGBA && framebuffer.siz == G_IM_SIZ_16b &&
+                        framebuffer.width == rain::screen_width && framebuffer.height == rain::screen_height &&
+                        framebuffer.addressEnd <= impl_->rdram.size() &&
+                        framebuffer.addressEnd-framebuffer.addressStart == rain::screen_pixels*2U)
+                        rain::keep_native_rain_screen(framebuffer.addressStart,task.vi_tick,
+                            &impl_->rdram[framebuffer.addressStart]);
                     impl_->writeback_ranges.push_back(
                         {framebuffer.addressStart, framebuffer.addressEnd});
                 }
@@ -1210,9 +1274,44 @@ Rt64ShellError Rt64Shell::submit(const Rt64GraphicsTask& task) noexcept {
     }
 }
 
+Rt64ShellError Rt64Shell::stage_cpu_writeback() noexcept {
+    if (!impl_ || !impl_->cpu_writeback || !impl_->writeback_pending || impl_->writeback_staged)
+        return Rt64ShellError::not_initialized;
+    try {
+        for (const auto range : impl_->writeback_ranges) {
+            if (range.begin >= range.end || range.end > impl_->rdram.size())
+                return Rt64ShellError::invalid_memory;
+        }
+        // VI imports may change the renderer's RAM before the guest DP interrupt.
+        // Save the touched words, including boundary lanes for word-swapped bytes.
+        impl_->staged_rdram.resize(impl_->rdram.size());
+        impl_->staged_ranges = impl_->writeback_ranges;
+        for (const auto range : impl_->staged_ranges) {
+            const auto begin = range.begin & ~std::size_t{3};
+            const auto end = (range.end + 3U) & ~std::size_t{3};
+            std::memcpy(impl_->staged_rdram.data() + begin, impl_->rdram.data() + begin, end - begin);
+        }
+        impl_->last_writeback_ranges.swap(impl_->writeback_ranges);
+        impl_->writeback_ranges.clear();
+        impl_->writeback_pending = false;
+        impl_->writeback_staged = true;
+        return Rt64ShellError::none;
+    }
+    catch (...) { return Rt64ShellError::renderer_exception; }
+}
+
 Rt64ShellError Rt64Shell::commit_cpu_writeback(
     const std::span<const std::byte> submitted,
     const std::span<std::byte> live) noexcept {
+    if (impl_ && impl_->writeback_staged) {
+        const auto error = commit_rt64_rdram_ranges(submitted, impl_->staged_rdram, live,
+            impl_->staged_ranges, {});
+        if (error == Rt64ShellError::none) {
+            impl_->writeback_staged = false;
+            impl_->staged_ranges.clear();
+        }
+        return error;
+    }
     if (impl_ == nullptr || !impl_->initialized ||
         !(impl_->cpu_writeback || impl_->cpu_mask_writeback) ||
         !impl_->writeback_pending)
@@ -1240,10 +1339,18 @@ bool Rt64Shell::has_color_framebuffer(const std::uint32_t address) const noexcep
 }
 
 Rt64ShellError Rt64Shell::present(const bool capture_frame,
-    const std::span<const std::byte> cpu_rdram) noexcept {
+    const std::span<const std::byte> cpu_rdram, const bool device_field, PresentationFieldTime field_time) noexcept {
     if (impl_ == nullptr || !impl_->initialized ||
         impl_->application == nullptr) {
         return Rt64ShellError::not_initialized;
+    }
+    // The RT64 render thread cannot write support events. Name the first
+    // omitted Enhanced Shadows receiver here so a report shows it happened.
+    static bool shadow_suppression_reported = false;
+    if (!shadow_suppression_reported &&
+        enhanced_shadow_suppressed_frames().load(std::memory_order_relaxed) != 0U) {
+        shadow_suppression_reported = true;
+        support_event("failure=enhanced-shadows/unresolved-suppressed");
     }
     const Rt64ShellError framebuffer_error = inspect_rt64_framebuffer(
         {
@@ -1305,6 +1412,18 @@ Rt64ShellError Rt64Shell::present(const bool capture_frame,
         }
         if (capture_frame) impl_->capture->arm();
         impl_->application->updateScreen();
+        const auto submitted_id = impl_->application->state->presentId;
+        if (submitted_id != previous_present_id) {
+            const bool timed_field = device_field && !capture_frame && !impl_->developer_mode &&
+                !impl_->application->state->debuggerInspector.paused;
+            jfg::device_field_queue().observe(timed_field ? submitted_id : 0U, jfg::frame_clock_us(), field_time);
+        }
+        if (impl_->application->enhancementConfig.presentation.mode ==
+                RT64::EnhancementConfiguration::Presentation::Mode::SkipBuffering &&
+            !impl_->application->state->debuggerInspector.paused) {
+            observe_native_scanout(impl_->application->state->lastScreenVI,
+                cpu_overlay_capture_tick().load(std::memory_order_acquire));
+        }
         if (capture_frame && previous_present_id != 0U &&
             impl_->application->state->presentId == previous_present_id) {
             // RT64 legitimately deduplicates an unchanged VI/framebuffer. A
@@ -1312,10 +1431,7 @@ Rt64ShellError Rt64Shell::present(const bool capture_frame,
             // paused-presentation mechanism after draining both queues; no
             // guest workload or simulation update is repeated.
             auto& app = *impl_->application;
-            app.workloadQueue->waitForWorkloadId(app.state->workloadId);
-            app.presentQueue->waitForPresentId(app.state->presentId);
-            app.workloadQueue->waitForIdle();
-            app.presentQueue->waitForIdle();
+            wait_for_submitted_frames();
             impl_->capture->arm();
             auto& last = app.presentQueue->presents[app.presentQueue->previousWriteCursor()];
             app.state->advancePresent(last, true);
@@ -1363,6 +1479,7 @@ Rt64GraphicsDiagnostics Rt64Shell::last_graphics_diagnostics()
     diagnostics.vertices_finite = stats.vertices_finite;
     diagnostics.vertices_in_clip = stats.vertices_in_clip;
     diagnostics.triangle_batches = stats.triangle_batches;
+    diagnostics.triangles_submitted = stats.triangles_submitted;
     diagnostics.triangles_drawn = stats.triangles_drawn;
     diagnostics.dma_display_lists = stats.dma_display_lists;
     diagnostics.color_image_address = stats.color_image_address;

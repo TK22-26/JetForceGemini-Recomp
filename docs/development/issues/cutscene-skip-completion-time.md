@@ -1,5 +1,125 @@
 # GH-041: Cutscene skips take too long to complete
 
+## November 25 ordinary Play verification of the shared cutscene loader
+
+A confirmed skip still runs the game's transition sequence. Most of the avoidable delay on the two long routes came from repeatedly walking the allocator's linked list while the loader allocated and released memory. A native lookup now finds the best free slot or the address being released on the confirmed skip's loader thread. The original allocator handles the final slot, allocation, release, callbacks and every memory write. The lookup validates the resident layout and boundaries before committing registers. Ineligible calls use the ordinary guest body. This deliberately removes the simulated instruction time of the read-only search during an accepted skip. Normal playback retains the original timing.
+
+These Windows USA Release replays used ordinary Play on the same PC, renderer and generated game archive. Both versions included the D3D12 shader changes. The timer starts when the game accepts the hold and stops when the destination is ready. The run order alternated, with two timings per version. The percentage uses the arithmetic mean. Each replay matched the recorded transition order and decode count, with zero decoder fallbacks.
+
+| Campaign or short control | Before | With native lookup | Reduction | Handoffs | Decodes |
+| --- | --- | --- | ---: | ---: | ---: |
+| Campaign opening | 5.485 s, 5.485 s | 2.797 s, 2.797 s | 49.0% | 9 | 2,842 |
+| Vela's Saviour | 3.813 s, 3.828 s | 2.046 s, 2.079 s | 46.0% | 6 | 1,787 |
+| Swamp Boss Intro | 0.578 s, 0.578 s | 0.344 s, 0.328 s | 41.9% | 1 | 330 |
+
+The review launcher also replayed eight other accepted selector entries in both checkout builds, once per build. Each pair reached the same destination through the same ordered transitions, with zero decoder fallbacks. The selector result establishes route and decode parity. The two campaign routes received the deeper state comparison below.
+
+| Selector scene | Before | With native lookup | Decodes |
+| --- | ---: | ---: | ---: |
+| Mizar Meeting | 1.453 s | 0.610 s | 740 |
+| Goldwood | 0.594 s | 0.484 s | 322 |
+| Lee Walkway | 0.937 s | 0.625 s | 416 |
+| Dune Departure | 1.047 s | 0.594 s | 677 |
+| Swamp Landing | 0.516 s | 0.297 s | 293 |
+| Cargo Flight | 1.843 s | 1.156 s | 995 |
+| Sewer Landing | 0.750 s | 0.406 s | 377 |
+| Forest Intro | 1.266 s | 0.844 s | 637 |
+
+The opening and Vela's rescue each matched an independently watched playthrough across eight groups. These cover all 1,152 story flags, the complete Flash save, inventory, progression, destination and audio fields, gameplay state, player state, and actors and their behaviors (42 in the opening destination and 52 after the rescue). A fresh hands-off opening on the final build reached the same state with zero native pool activations.
+
+The generator verifies both complete resident instruction signatures before emitting the private variants, resolving their addresses separately for the USA, European and Japanese data. All three generated and compiled. A 2,800-case differential test compared the checked-in implementation with scalar register results, including malformed lists, capacity, first-match behavior and bounds. The checked helper completed 626 lookups, left 2,174 cases on their original path, and matched 10,693 individual slot visits. The checkout's regional and native component tests passed, as did the decoder tests in Debug and Release.
+
+Windows Performance Recorder identified shader compilation as another CPU cost. The D3D12 renderer now builds eight invariant vertex programs ahead of time and uses the Windows shader cache for pixel programs. The vertex outputs matched all 176 captured requests byte for byte. A separate 32-descriptor comparison exercised all eight combinations. The warm Windows cache served 62/62 opening, 82/82 rescue and 32/32 Swamp pixel programs. On the original loader, cold/warm wall times were 5.454/5.469 s, 3.796/3.750 s and 0.578/0.578 s respectively. The shader result explains saved compilation work. The measured wall-time gain in the first table comes from the allocator lookup.
+
+An experimental scan that preserved every modeled guest cycle left the opening at about 5.47 s. Removing host video waits saved about 0.14 s on that route. A silent-audio experiment found zero silent packets in the measured skip windows. These experiments remain outside the checkout implementation. An early test link that mixed old host objects with a whole new renderer library failed at first display submission. The timings above use the successfully rebuilt, coherent checkout.
+
+Coverage is 11 distinct routes on Windows USA. European and Japanese gameplay timing, Proton timing on this revision, the rest of the campaign, and a release remain unverified. Route content still determines how long a skip takes. There is no artificial minimum delay.
+
+## November 25 Windows CPU profile of the private allocator candidate
+
+The same Windows USA Release executable completed each route with the native transfer, decompression and allocator paths active. The timer starts when the game accepts the hold and ends at destination readiness. The earlier column is the previous ordinary replay. The second run had recording off while Windows merged the saved trace. Each value is one run.
+
+| Route | Transitions | Earlier ordinary | Recorder off during merge | WPR active | To last handoff, recorder off | From handoff to ready, recorder off |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Campaign opening | 9 | 2.781 s | 3.703 s | 5.453 s | 3.250 s | 0.453 s |
+| Vela's rescue | 6 | 2.062 s | 2.422 s | 3.578 s | 2.016 s | 0.406 s |
+| Swamp Boss Intro | 1 | 0.344 s | 0.390 s | 0.469 s | 0.015 s | 0.375 s |
+
+Each pass completed the same ordered transitions and decoded 2,842, 1,787 and 330 assets respectively, with zero fallbacks. A separate Swamp replay after the recorder finished merging and analysis went idle took 0.391 s. The short skip spent almost its entire interval preparing the destination. The two campaigns spent most of theirs reaching the last handoff.
+
+The guest execution thread had timing or instruction-accounting functions on 1,101 of 3,271, 784 of 2,044, 110 of 301 CPU samples for the opening, rescue and Swamp respectively. Texture loading appeared on 447, 244 and 35 stacks. A separate guest-PC sampler repeatedly stopped at the delay slot of the call from texLoadTexture to rzipUncompress. That sample includes time inside the native decoder. It cannot all be credited to texture lookup. The texture stacks also show guest instruction accounting and transaction commit work.
+
+The DirectX shader compiler accounted for 6,388 of 14,203 process CPU samples in the opening, 2,626 of 7,023 in the rescue, and zero of 461 in Swamp. Shader workers run beside the game. The profile does not establish how much their work delayed readiness. The next isolating comparison is a cold versus warm shader-cache replay on the same build. The direct CPU target is to group the timing checks in frequently executed texture and level setup code while preserving guest cycle totals, interrupts, transfer side effects, and the watched-versus-skipped destination checks. A speedup for either change still needs an ordinary timed comparison.
+
+The private evidence is in gh41-performance-20261125, including the original merged CPU trace, etw/attribution.json, etw/cpu-groups.json and guest-distribution.json. The recorder reported 160,928 system-wide lost events. The initial offline reader needed the .NET facade reference. Its full scan then exceeded the time limit. Analysis retained the complete first two skip windows and read the short window from original buffers of the saved merged trace. Context switches bracket all three windows, executable symbols match the recorded image, and support-marker observation varied by up to 233 ms in the opening. CPU sample shares guide comparisons and cannot predict an exact wall-time saving. Current evidence is limited to the private Windows USA candidate.
+
+## November 25 review launcher timing across more scenes
+
+Windows USA Release, one interleaved on/off pair per entry. The harness sent the same room, group and character request as the review launcher through the native selector, then replayed one hold. Each run used a fresh private profile with Juno, group zero, muted audio and the same gameplay trace settings. The timer covers accepted hold through the destination-ready event. The control disables both native ROM transfer and RZIP acceleration on the same executable. Selector timings depend on entry context.
+
+| Launcher entry | Internal scenes | Native loader off | Native loader on | Native decodes |
+| --- | ---: | ---: | ---: | ---: |
+| Forest Intro (199) | 2 | 4.969 s | 1.250 s | 637 |
+| Alpha Sewer main landing (66) | 1 | 1.984 s | 0.703 s | 377 |
+| Goldwood to Cargo Ship (97) | 3 | 4.344 s | 1.766 s | 995 |
+| Swamp Landing (135) | 1 | 1.453 s | 0.516 s | 293 |
+| Dune takeoff to Military Base (369) | 2 | 3.531 s | 1.031 s | 677 |
+| Swamp Boss Intro (193) | 1 | 1.391 s | 0.578 s | 330 |
+| Lee Walkway (15) | 1 | 2.422 s | 0.922 s | 416 |
+| Goldwood Forest Day (93) | 1 | 1.407 s | 0.609 s | 322 |
+| Meet Mizar (212) | 2 | 3.500 s | 1.453 s | 740 |
+
+9 of 9 selected entries produced paired timings with matching completion chains and zero native decoder rejections. The checklist contains 168 room/group entries, including variants and scenes with entry prerequisites. Ordinary watched cinematics, dialogue and scenes without a qualified hold use their existing paths. Private reproduction and ordered room/group evidence are in gh41-selector-pass-20261125/matrix.json.
+
+### Follow-up loader profiling
+
+Exclusive timers with the production fast paths active measured the module-image rebuild at 0.5 ms for the opening intermediate handoffs and 0.3 ms for the rescue. The corresponding decompression totals were 157 ms and 76 ms. These measurements cover the native routines inside the intermediate scene transitions.
+
+A private USA allocator probe runs the original slot-search and free-by-address bodies on the host loader after skip confirmation. Child allocation and release routines still go through guest dispatch. Runtime ABI verification and bounded input handling are required before enabling this approach in ordinary Play. Two earlier private builds used a concurrently changed guest-memory header with the previous binary objects. They stalled before the game started. Those attempts are excluded. The replacement build used the original input hashes and the same game runtime dependencies.
+
+- Opening campaign candidate: 2.781 s. Destination comparisons matching the watched reference: 8/8.
+- Rescue campaign candidate: 2.062 s. Destination comparisons matching the watched reference: 8/8.
+- Selector room 199: 1.250 s with the current loader, 0.922 s with the allocator candidate. Completion chain and decode count match: True.
+- Selector room 193: 0.578 s with the current loader, 0.344 s with the allocator candidate. Completion chain and decode count match: True.
+- Selector room 369: 1.031 s with the current loader, 0.672 s with the allocator candidate. Completion chain and decode count match: True.
+
+A second capture sampled the current guest program counter externally from the ordinary executable. Across 302 samples in 4.70 seconds of opening handoffs, the two allocator searches accounted for about 0.98 seconds of sampled wall time. This estimate includes scheduler timing and sampling error. The earlier samples taken only at slow instruction boundaries disproportionately hit the return from ROM transfer, so they are unsuitable as a CPU-time breakdown.
+
+Private matched timing evidence, inputs and profiler scope are in gh41-selector-pass-20261125/review-result.json. The selector matrix does not exercise all 168 inventory entries, all three characters, or campaign prerequisites for every direct entry.
+
+## November 25 follow-up on the opening and Vela's Saviour
+
+The owner reported long waits after confirming both skips. The current USA device-timed Play profile was paying the cost of the emulated PI manager and instruction-by-instruction asset decompression between scene completions. This is distinct from the earlier elapsed-clock Proton opening measurement.
+
+After a confirmed skip, the thread loading the scene can use the existing checked SDK reader for idle immutable-ROM transfers. It also runs the original RZIP decoder directly on the PC. The generator verifies the original routine identities and call graph for each regional image. The decoder checks guest memory access, work and output length, stages every write and commits the completed result. The game still runs each scene completion, transition and destination initializer.
+
+### Campaign measurements
+
+Times start when the one-second hold is accepted and end when character selection or gameplay is ready. Each column is the median of three Windows USA runs of the same executable. The original path used the diagnostic opt-out. Gameplay tracing, FPS logging and frame capture were off. The opening started from a fresh game. Vela's rescue used a private copy of the Brig checkpoint and the navigation tool to touch the campaign exit.
+
+| Sequence | Original loading | Updated loading | Reduction | Completed scenes |
+| --- | ---: | ---: | ---: | ---: |
+| Opening | 14.58 s | 5.47 s | 62% | 9 |
+| Vela's Saviour | 8.92 s | 3.80 s | 57% | 6 |
+
+Each accelerated run completed with zero decoder fallbacks. The first campaign pair handled 2,842 assets in the opening and 1,787 in the rescue. Three additional reviewed routes completed with zero fallbacks across 1,610 decodes.
+
+Watching and skipping on this build produced identical save bytes, all 1,152 story flags, inventory, progression, and actor name/behavior counts at both destinations. Character selection had 42 actors. The Brig had 52, with the same player position, health, control and camera state. Destination tune volume, fade and audio queue also matched. Automated sessions were muted.
+
+A differential run compared 217 game asset decodes sampled through the two routes. The original and native implementations agreed on every checked output byte, every guest byte modified by the candidate, and the checked return and preserved registers.
+
+### Unknown assets and compatibility
+
+Debug stops on a rejected asset and records its level, source, destination, prefix hash, expected size, produced size and rejection reason. Release reports the rejection and resumes at the original decoder with the entry registers and memory intact. A test-only reserved block exercised the two dispatch policies in the game executable. The Debug policy stopped at the first rejection. The Release test kept the original input intact for the fallback, took the original path exactly once, and reached selection. Separate malformed stream tests verify that a rejected decode leaves RAM and registers untouched. The supported campaign captures above required no fallback.
+
+The original stored-block copy loop entered its four-byte copy on a valid zero-length block. The native path now consumes that header and goes directly to the original cursor and bit-state write-back. Nine contract cases cover a 300 KiB stream, empty blocks on their own and within a stream, overlapping buffers, reserved block types, and output-length mismatches. All cases passed in Debug and Release for all three regions. The earlier large-stream fixture placed its output over decoder globals. Both the original and native decoder exhibited that overlap. The corrected fixture uses the guest heap. The standard USA CMake and CTest targets passed in Debug and Release. Existing native ROM DMA, cutscene input, audio-boundary and review checks also passed.
+
+Current status is verified locally on Windows USA and unreleased. All three regions have statically qualified decoder bodies. This follow-up changes the USA device-timed Play path. Current Proton and wider live verification remain open. Source builds need refreshed private regional bindings.
+
+Private receipts are in gh41-opening-vela-20261125/final-issue41.json, ship-decoder-differential.json and the campaign run directories. The earlier ROM-reader-only medians were 17.44 to 11.25 seconds for the opening and 9.78 to 6.91 seconds for the rescue.
+
+[Native decoder](../../../src/boot/native_cutscene_inflate.cpp) and [Regional contract tests](../../../tests/boot/native_cutscene_inflate_assets.cpp)
+
 ## Owner confirmation — November 7 Proton test
 
 The owner reports "it works" after testing the delivered native-ROM candidate

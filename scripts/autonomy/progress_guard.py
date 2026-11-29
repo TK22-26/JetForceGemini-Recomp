@@ -52,6 +52,76 @@ def install_continuations(db):
         CHECK(predecessor_job_id != job_id))''')
 
 
+def install_renewals(db):
+    """Additive v4 migration. The original investigation definitions stay immutable."""
+    db.execute('''CREATE TABLE problem_renewals (
+        authorization_id TEXT PRIMARY KEY,
+        problem_id TEXT NOT NULL REFERENCES investigations(problem_id),
+        job_id TEXT NOT NULL REFERENCES jobs(job_id),
+        predecessor_token TEXT NOT NULL REFERENCES problem_runs(token),
+        issued_at REAL NOT NULL, expires_at REAL NOT NULL CHECK(expires_at > issued_at),
+        reason TEXT NOT NULL, token TEXT UNIQUE REFERENCES problem_runs(token))''')
+    db.execute('CREATE INDEX renewals_by_problem ON problem_renewals(problem_id, expires_at)')
+    db.execute('CREATE INDEX renewals_by_job ON problem_renewals(job_id)')
+
+
+def renew_once(store, problem_id, *, job_id, authorization_id, expires_at, reason, now=None):
+    """Trusted operator only. Bind one explicit approval to one fresh job in its original lineage."""
+    timestamp = time.time() if now is None else now
+    if (any(not isinstance(v, str) or not ID.fullmatch(v) for v in (problem_id, job_id, authorization_id))
+            or not isinstance(reason, str) or not 1 <= len(reason) <= 500 or reason.strip() != reason
+            or not reason.isprintable() or type(timestamp) not in (int, float) or not math.isfinite(timestamp)
+            or timestamp < 0 or type(expires_at) is not int or not 0 < expires_at <= 2**53):
+        raise ValueError('invalid renewal identifiers, deadline or reason')
+    with store._write() as db:
+        if not enabled(db):
+            raise ValueError('renewal requires an enabled production guard')
+        old = db.execute('SELECT * FROM problem_renewals WHERE authorization_id=?', (authorization_id,)).fetchone()
+        if old:
+            if (old['problem_id'], old['job_id'], old['expires_at'], old['reason']) != (problem_id, job_id, expires_at, reason):
+                raise ValueError('authorization is already bound to another request')
+            return dict(old)  # Retrieving a receipt never grants a second lease or extends its deadline.
+        if not 0 < expires_at - timestamp <= 86400:
+            raise ValueError('renewal must expire within the next 24 hours')
+        p = db.execute('SELECT state FROM investigations WHERE problem_id=?', (problem_id,)).fetchone()
+        if not p or p['state'] != 'shelved':
+            raise ValueError('renewal requires a shelved investigation')
+        if db.execute('SELECT 1 FROM problem_runs WHERE problem_id=? AND (ended IS NULL OR outcome IS NULL)',
+                      (problem_id,)).fetchone():
+            raise ValueError('investigation has a live or ungraded attempt')
+        last = db.execute('''SELECT token, ended FROM problem_runs WHERE problem_id=?
+                             ORDER BY ended DESC, rowid DESC LIMIT 1''', (problem_id,)).fetchone()
+        if not last or last['ended'] > timestamp:
+            raise ValueError('renewal requires a completed and graded investigation attempt')
+        if db.execute('''SELECT 1 FROM problem_renewals WHERE problem_id=? AND token IS NULL AND expires_at>?''',
+                      (problem_id, timestamp)).fetchone():
+            raise ValueError('investigation already has an outstanding approval')
+        job = db.execute('SELECT state, attempts, spec_json FROM jobs WHERE job_id=?', (job_id,)).fetchone()
+        if not job or job['state'] != 'queued' or job['attempts']:
+            raise ValueError('renewal requires a fresh queued job')
+        assigned = db.execute('SELECT problem_id,role FROM problem_jobs WHERE job_id=?', (job_id,)).fetchone()
+        if assigned and (assigned['problem_id'], assigned['role']) != (problem_id, 'work'):
+            raise ValueError('renewal requires normal work in the same investigation')
+        checked = set()
+        for parent in json.loads(job['spec_json'])['prerequisites']:
+            _continuation_dependency(db, parent, problem_id, (job_id,), checked)
+        # The graded predecessor anchors accounting even if a prior failure cannot be an execution prerequisite.
+        if not assigned:
+            db.execute("INSERT INTO problem_jobs VALUES (?,?,'work')", (job_id, problem_id))
+        db.execute('DELETE FROM guard_denials WHERE job_id=?', (job_id,))
+        db.execute('''INSERT INTO problem_renewals
+                      (authorization_id,problem_id,job_id,predecessor_token,issued_at,expires_at,reason)
+                      VALUES (?,?,?,?,?,?,?)''',
+                   (authorization_id, problem_id, job_id, last['token'], timestamp, expires_at, reason))
+        return dict(db.execute('SELECT * FROM problem_renewals WHERE authorization_id=?', (authorization_id,)).fetchone())
+
+
+def _unspent_renewal(db, problem_id, job_id, now):
+    return db.execute('''SELECT authorization_id, expires_at FROM problem_renewals
+                         WHERE problem_id=? AND job_id=? AND token IS NULL AND issued_at<=? AND expires_at>?''',
+                      (problem_id, job_id, now, now)).fetchone()
+
+
 def enable(store):
     with store._write() as db:
         if db.execute("SELECT 1 FROM jobs WHERE state IN ('leased','running','verifying')").fetchone():
@@ -236,7 +306,9 @@ def permit(db,job_id,now):
                 _stall(db,p,'cumulative investigation budget exhausted')
                 p = db.execute('SELECT * FROM investigations WHERE problem_id=?',(p['problem_id'],)).fetchone()
             allowed = {'work':'active','review':'review-needed','alternative':'alternative-ready'}
-            if p['state'] == allowed[member['role']]:
+            renewed = (p['state'] == 'shelved' and member['role'] == 'work'
+                       and _unspent_renewal(db, p['problem_id'], job_id, now))
+            if renewed or p['state'] == allowed[member['role']]:
                 db.execute('DELETE FROM guard_denials WHERE job_id=?',(job_id,))
                 return True
             reason = p['state']+': '+p['reason']
@@ -251,19 +323,29 @@ def started(db,job_id,token,now):
     p = db.execute('SELECT * FROM investigations WHERE problem_id=?',(member['problem_id'],)).fetchone()
     limits = json.loads(p['definition'])['limits']; role = member['role']
     seconds = max(0,limits['max_seconds']-p['spent']) if role == 'work' else limits[role+'_seconds']
+    deadline = now + seconds
+    renewal = _unspent_renewal(db, p['problem_id'], job_id, now) if p['state'] == 'shelved' and role == 'work' else None
+    if renewal:
+        deadline = renewal['expires_at']
     db.execute('INSERT INTO problem_runs(token,problem_id,job_id,role,started,deadline) VALUES (?,?,?,?,?,?)',
-               (token,p['problem_id'],job_id,role,now,now+seconds))
+               (token,p['problem_id'],job_id,role,now,deadline))
+    if renewal:
+        db.execute('UPDATE problem_renewals SET token=? WHERE authorization_id=? AND token IS NULL',
+                   (token, renewal['authorization_id']))
     db.execute('UPDATE investigations SET attempts=attempts+1 WHERE problem_id=?',(p['problem_id'],))
     if role != 'work':
         column = 'reviews' if role == 'review' else 'alternatives'
         db.execute(f'UPDATE investigations SET {column}={column}+1 WHERE problem_id=?',(p['problem_id'],))
         _transition(db,p['problem_id'],role+'-running','bounded recovery attempt')
+    return deadline if renewal else None
 
 
 def heartbeat(db,token,now):
-    row = db.execute('SELECT deadline FROM problem_runs WHERE token=?',(token,)).fetchone()
+    row = db.execute('''SELECT r.deadline, g.expires_at FROM problem_runs r
+                        LEFT JOIN problem_renewals g ON g.token=r.token WHERE r.token=?''', (token,)).fetchone()
     if row and now >= row['deadline']:
         raise ValueError('investigation execution budget exhausted')
+    return row['expires_at'] if row else None
 
 
 def finish(db,token,now):
@@ -320,7 +402,7 @@ def decide(store,token,receipt):
             column = 'no_progress' if decision == 'no-progress' else 'activity'
             db.execute(f'UPDATE investigations SET {column}={column}+1 WHERE problem_id=?',(p['problem_id'],))
             p = db.execute('SELECT * FROM investigations WHERE problem_id=?',(p['problem_id'],)).fetchone()
-            if p['no_progress'] >= limits['max_no_progress'] or p['activity'] >= limits['max_activity']:
+            if p['state'] == 'active' and (p['no_progress'] >= limits['max_no_progress'] or p['activity'] >= limits['max_activity']):
                 _stall(db,p,'no verified progress within the investigation allowance')
         p = db.execute('SELECT * FROM investigations WHERE problem_id=?',(run['problem_id'],)).fetchone()
         if p['state'] == 'active' and (p['attempts'] >= limits['max_attempts'] or p['spent'] >= limits['max_seconds']):
@@ -389,6 +471,7 @@ def status(store):
     return {'schema':1,'kind':'jfg-investigation-progress','enabled':enabled(store.connection),
             'problems':[{k:row[k] for k in ('problem_id','state','reason','attempts','spent','no_progress','activity','reviews','alternatives')}
                         for row in rows],
+            'renewals':[dict(r) for r in store.connection.execute('SELECT * FROM problem_renewals ORDER BY issued_at, authorization_id')],
             'denials':[dict(r) for r in store.connection.execute('SELECT * FROM guard_denials ORDER BY job_id')]}
 
 
@@ -411,19 +494,38 @@ def main():
     parser.add_argument('--predecessor-job',metavar='JOB')
     parser.add_argument('--job',metavar='JOB')
     parser.add_argument('--reason',help='1..500 printable characters; no surrounding whitespace')
+    parser.add_argument('--renew-once', metavar='PROBLEM', help='grant one owner-approved lease on the shelved investigation')
+    parser.add_argument('--authorization-id', help='unique identifier for the explicit owner approval')
+    parser.add_argument('--expires-at', type=int, metavar='UTC_EPOCH', help='absolute deadline of the approved window')
     parser.add_argument('--root',action='append',default=[])
     parser.add_argument('--verifier',choices=['none','candidate-frontier'],default='none')
     parser.add_argument('--enable',action='store_true')
     args = parser.parse_args()
-    if args.admit_continuation:
+    if args.renew_once:
+        if (args.register or args.enable or args.admit_continuation or args.predecessor_job or args.root
+                or not all((args.job, args.reason, args.authorization_id, args.expires_at))):
+            parser.error('renewal requires --job, --authorization-id, --expires-at and --reason, without other operations')
+    elif args.authorization_id is not None or args.expires_at is not None:
+        parser.error('renewal arguments require --renew-once')
+    elif args.admit_continuation:
         if args.register or args.enable or not all((args.predecessor_job,args.job,args.reason)):
             parser.error('continuation requires --predecessor-job, --job and --reason; cannot register or enable')
     elif any(v is not None for v in (args.predecessor_job,args.job,args.reason)):
         parser.error('continuation arguments require --admit-continuation')
     state = args.state.resolve(strict=True)
     repo = Path(__file__).resolve().parents[2]
-    if not state.is_relative_to(repo/'tools/private'): parser.error('guard state must be private')
+    private = repo / 'tools/private'
+    if not state.is_relative_to(private.resolve()) and state != (private / 'autonomy').resolve():
+        parser.error('guard state must be private')
     with JobStore(state/'jobs.sqlite') as store:
+        if args.renew_once:
+            try:
+                receipt = renew_once(store, args.renew_once, job_id=args.job, authorization_id=args.authorization_id,
+                                     expires_at=args.expires_at, reason=args.reason)
+            except ValueError as error:
+                parser.error(str(error))
+            print(json.dumps(receipt), flush=True)
+            return
         if args.register: register(store,args.register,roots=args.root,verifier=args.verifier)
         if args.enable: enable(store)
         if args.admit_continuation:

@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <memory>
@@ -86,6 +87,9 @@ private:
         std::unique_ptr<std::condition_variable> ready = std::make_unique<std::condition_variable>();
         bool finished = false;
         bool started = false;
+        // A body exception is returned to the scheduler by resume(), matching
+        // the fiber backend, instead of terminating the process.
+        std::exception_ptr error;
     };
 
     void participant_main(int id, Body body);

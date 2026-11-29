@@ -121,7 +121,7 @@ def main() -> int:
         parser.error("--generation-timeout must be between 1 and 7200")
     rom = args.rom.resolve()
     validate_rom(rom)
-    profile,_,_=identify_rom(rom.read_bytes(),normalize=True)
+    profile,logical_rom,_=identify_rom(rom.read_bytes(),normalize=True)
     require_build_admission(profile,candidate=args.candidate,play=args.play)  # Before output or profile writes.
     cmake = find_cmake()
     for tool in ("git", "wsl"):
@@ -177,20 +177,23 @@ def main() -> int:
             raise RuntimeError(f"{name} failed. Local diagnostic log: {log}")
 
     # The public lock file supplies repository URLs and immutable revisions.
+    source_names = dict(NAMES)
+    if profile.revision_id == "jfg-us-r0":
+        source_names["cen64"] = "cen64"
     lock = json.loads((ROOT / "dependencies.lock.json").read_text())
     if not args.dependency_root:
         for entry in lock["repositories"]:
-            if entry["id"] not in NAMES:
+            if entry["id"] not in source_names:
                 continue
-            dest = deps / NAMES[entry["id"]]
+            dest = deps / source_names[entry["id"]]
             if not dest.exists():
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 run("clone-" + entry["id"], ["git", "clone", "--config", "core.autocrlf=false", "--config", "core.longpaths=true", "--no-checkout", entry["url"], str(dest)])
                 run("pin-" + entry["id"], ["git", "-C", str(dest), "checkout", "--detach", entry["commit"]])
 
     for entry in lock["repositories"]:
-        if entry["id"] in NAMES:
-            dest = deps / NAMES[entry["id"]]
+        if entry["id"] in source_names:
+            dest = deps / source_names[entry["id"]]
             head = subprocess.check_output(["git", "-C", str(dest), "rev-parse", "HEAD"], text=True).strip()
             if head != entry["commit"]:
                 raise ValueError(f"Dependency revision mismatch: {entry['id']}; existing files were preserved.")
@@ -204,6 +207,22 @@ def main() -> int:
             "--workspace", wsl_path(workspace), "--dependency-root", wsl_path(deps),
             "--jobs", str(args.jobs)])
     verify_generation(workspace,profile)
+    rsp_programs = {"JFG_RSP_NATIVE_PROGRAM": "", "JFG_RSP_NATIVE_AUDIO_PROGRAM": ""}
+    if "cen64" in source_names:
+        # These revision-qualified USA images were identified in device task captures.
+        for setting, name, offset, size, digest in (
+            ("JFG_RSP_NATIVE_PROGRAM", "graphics", 0x9FFD0, 4752,
+             "41c7f6dc9ff906d876bc858b36a0ddb0b78313f53b2a2df8a740f66c8af406d4"),
+            ("JFG_RSP_NATIVE_AUDIO_PROGRAM", "audio", 0x9E610, 4096,
+             "fdc46da7c40d418f17df5b5b2c19df9341a245bd75d0c75ff4c10d253686d3ca"),
+        ):
+            payload = logical_rom[offset:offset + size]
+            if hashlib.sha256(payload).hexdigest() != digest:
+                raise ValueError(f"{name.capitalize()} microcode does not match the admitted NTSC-U revision")
+            private_program = workspace / f"{name}-rsp.bin"
+            if not private_program.is_file() or private_program.read_bytes() != payload:
+                private_program.write_bytes(payload)
+            rsp_programs[setting] = str(private_program)
     generated = workspace / "normalized"
     source_inputs=capture_source(ROOT)
     source_input_path=workspace/"native-source-inputs.json"
@@ -214,6 +233,8 @@ def main() -> int:
         "-DJFG_MSVC_NATIVE_COMPILE_JOBS=" + str(min(args.jobs,8)),
         "-DJFG_ENABLE_GENERATED_CODE=ON", "-DJFG_BUILD_PHASE6_NATIVE_BOOT=ON",
         "-DJFG_BUILD_PHASE8_LIVE=ON", "-DJFG_ENABLE_RT64=ON",
+        "-DJFG_CEN64_SOURCE_DIR=" + (str(deps / "cen64") if "cen64" in source_names else ""),
+        *(f"-D{setting}={path}" for setting, path in rsp_programs.items()),
         "-DJFG_GENERATED_ROOT=" + str(generated),
         "-DJFG_PHASE8_PRIVATE_AUDIO_ADAPTER_ROOT=" + str(workspace / "audio"),
         "-DJFG_PHASE8_PRIVATE_AUDIO_RUNTIME_INCLUDE=" + str(deps / "N64ModernRuntime/librecomp/include"),
