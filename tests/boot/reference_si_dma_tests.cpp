@@ -47,7 +47,8 @@ int main(int argc, char** argv) {
     const auto transfers=copy.transfers();
     std::array<jfg::ControllerPortSample,4> live{{{0x4412,23,-45,true},{1,1,1,true},{},{}}};
     check(copy.has_controller_reply(memory));
-    memory[10U^3U]^=1U;
+    constexpr unsigned reply_header_offset = 10U;
+    memory[reply_header_offset ^ 3U] ^= 1U;
     check(!copy.refresh_controller_reply(live,memory));
     memory=ram;
     check(copy.refresh_controller_reply(live,memory));
