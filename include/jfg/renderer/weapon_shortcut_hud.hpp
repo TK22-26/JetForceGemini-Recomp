@@ -79,7 +79,7 @@ inline const std::array<std::uint16_t,40*40>& controller_dpad_texture() {
             return std::max(std::abs(x),std::abs(y))<=19.0f &&
                    std::min(std::abs(x),std::abs(y))<=7.0f;
         };
-        for(int row=0;row<40;++row) for(int col=0;col<40;++col) {
+        for (unsigned row = 0; row < 40U; ++row) for (unsigned col = 0; col < 40U; ++col) {
             const float x=static_cast<float>(col)-19.5f,y=static_cast<float>(row)-19.5f;
             if(!cross(x,y))continue;
             int shade=81-static_cast<int>((x+y)*0.17f);

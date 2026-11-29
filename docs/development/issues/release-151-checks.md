@@ -13,3 +13,5 @@ Subsequent Linux compilation found the same implicit conversions in rain and ret
 The policy suite found three native headers absent from the explicit evidence-input inventory. The inventory now includes the cutscene query, rain capture and reticle capture headers. The native source closure regression passes locally.
 
 Both Linux GCC configurations passed all 123 tests. Clang flagged a signed/unsigned addition while numbering the pressed weapon key. The key index now uses the signed result type of the bit-count operation before the existing checked-width conversion.
+
+Clang also identified the signed loop index used to write the 40-by-40 controller texture. The row and column counters now use unsigned indices across the same fixed range.
