@@ -9,3 +9,5 @@ The Linux rerun reached the SI DMA reply test and flagged its literal byte-lane 
 The Linux build also flagged implicit integer-to-float conversions in the weapon HUD bounds, its tests and the interpolation fixtures. The corrected expressions use explicit conversions at the arithmetic boundaries.
 
 Subsequent Linux compilation found the same implicit conversions in rain and reticle interpolation and in the audio staging position. Those conversions are now explicit. A reticle test initializes its optional origin explicitly.
+
+The policy suite found three native headers absent from the explicit evidence-input inventory. The inventory now includes the cutscene query, rain capture and reticle capture headers. The native source closure regression passes locally.

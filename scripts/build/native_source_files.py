@@ -6,6 +6,7 @@ binds current captures and rejects missing inputs rather than silently globbing.
 
 NATIVE_MODULE_FILES = (
     'src/boot/native/controller_input.cpp',
+    'src/boot/native/cutscene_pool_query.hpp',
     'src/boot/native/event_journal.hpp',
     'src/boot/native/flight_timing.hpp',
     'src/boot/native/gameplay_scopes.hpp',
@@ -23,6 +24,8 @@ NATIVE_MODULE_FILES = (
     'src/boot/native/overlay_loading.cpp',
     'src/boot/native/process_supervisor.cpp',
     'src/boot/native/process_supervisor.hpp',
+    'src/boot/native/rain_capture.hpp',
+    'src/boot/native/reticle_capture.hpp',
     'src/boot/native/rom_image.cpp',
     'src/boot/native/runtime_constants.hpp',
     'src/boot/native/runtime_diagnostics.cpp',
