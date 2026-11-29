@@ -1,5 +1,7 @@
 # Ship boosters stay in place during Juno's SS Anubis departure
 
+The fixes in this record shipped in [v1.5.1 for Windows x64](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.1). [Publication checks and regional scope](../../releases/qualification-1.5.1.md#published-windows-package)
+
 **Fixed and verified in local US Play. Owner review of the candidate and public release are pending.** On November 27 the owner confirmed an original-game visual bug.
 During Juno's departure after rescuing Vela, the ship travels away while its
 boosters stay where they were. The owner also recalls it in other cinematics.

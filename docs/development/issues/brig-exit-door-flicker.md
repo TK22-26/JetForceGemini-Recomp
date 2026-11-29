@@ -1,5 +1,7 @@
 # Dark triangle on the Vela exit door in the Brig
 
+The fixes in this record shipped in [v1.5.1 for Windows x64](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.1). [Publication checks and regional scope](../../releases/qualification-1.5.1.md#published-windows-package)
+
 **Fixed and verified in the local November 28 USA preview at 120 FPS.** A dark triangle briefly covered the gold door as Juno approached on the first save. It cleared while Juno was still moving.
 
 ## Reproduction and evidence

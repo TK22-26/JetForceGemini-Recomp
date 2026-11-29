@@ -1,5 +1,9 @@
 # v1.5.1 hotfix qualification
 
+## Published Windows package
+
+[v1.5.1 for Windows x64](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.1) became the latest stable release on 2026-11-29 UTC. The annotated tag points to [the merge of PR #66](https://github.com/TK22-26/JetForceGemini-Recomp/commit/ae2a0ba92c738ef24e80800ff308a0e43504bfdf). The release workflow verified all three public assets. The SHA-256 for the 151,577,086-byte ZIP is `4db41314df087b204d9ba267458ee946e154e517371d6c266806475831078588`. The launcher uses the release commit. The USA, PAL and Japanese runtimes use qualified revision `0389d7f6`.
+
 ## November 28 release candidate
 
 The release branch targets v1.5.1 for Windows x64 with the USA, PAL and Japanese runtimes. The November 15 archive predates these changes. The final asset inventory records the launcher commit and each runtime identity. The checks below identify which scenes were exercised. A full campaign run on this patch is outstanding.
