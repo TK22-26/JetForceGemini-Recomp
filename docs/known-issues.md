@@ -1,7 +1,6 @@
 # Known issues
 
-Reviewed 2026-11-09. The current stable release is v1.5.0. Validation scope varies
-by issue; a tested local candidate is not automatically released or accepted by its reporter.
+Reviewed November 28, 2026. Each entry identifies its tested build and remaining verification. The [latest stable release](https://github.com/TK22-26/JetForceGemini-Recomp/releases/latest) lists the published Windows package.
 Use the [issue index](development/issues/README.md) for full reproduction, attempts, causes and evidence;
 [project status](status.md) and the [changelog](../CHANGELOG.md) describe delivered features.
 

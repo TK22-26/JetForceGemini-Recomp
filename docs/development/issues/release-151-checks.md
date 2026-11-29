@@ -16,4 +16,6 @@ Both Linux GCC configurations passed all 123 tests. Clang flagged a signed/unsig
 
 Clang also identified the signed loop index used to write the 40-by-40 controller texture. The row and column counters now use unsigned indices across the same fixed range.
 
-Clang flagged unsigned distances used with signed audio sample iterators. The bounded source-history erase now converts its offset explicitly. Comparisons in the audio fixture use contiguous sample pointers. Linux CI collects all failed Clang targets in each run.
+Clang flagged unsigned distances used with signed audio sample iterators. The bounded source-history erase now converts its offset explicitly. Comparisons in the audio fixture use contiguous sample pointers. The diagnostic run collected all Clang targets. All 123 tests passed under Clang and both GCC configurations. Project validation requires the standard Clang build command, which was restored for publication.
+
+On Windows x64, the two portability edits since the qualified regional binaries produced byte-identical output for the complete 40 × 40 controller texture and 681 blocks of clocked audio across source-history erases. The 705,992-byte comparison had SHA-256 `97165503886ac028b323f35035717cd0d4b34594c65d02355bafac4fedac28ec`.
