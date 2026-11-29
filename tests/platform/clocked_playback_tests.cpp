@@ -56,7 +56,7 @@ void healthy_playback(unsigned rate) {
         const std::size_t frames = requests[callback++ % requests.size()];
         Signal output(2 * frames);
         check(read(player, output) == frames, "healthy source underrun");
-        check(std::equal(output.begin(), output.end(), source.begin() + 2 * played),
+        check(std::equal(output.begin(), output.end(), source.data() + 2 * played),
               "unity playback changed the source");
         played += frames;
         push(player, source, submitted, frames, static_cast<double>(played) / rate);
@@ -160,7 +160,7 @@ void drains_accumulated_latency(unsigned rate, unsigned tone) {
     while (steady_played < rate) {
         Signal output(256 * 2);
         check(read(steady, output) == 256, "steady drain-enabled underrun");
-        check(std::equal(output.begin(), output.end(), source.begin() + 2 * steady_played),
+        check(std::equal(output.begin(), output.end(), source.data() + 2 * steady_played),
               "drain changed healthy unity playback");
         steady_played += 256;
         push(steady, source, steady_submitted, 256, static_cast<double>(steady_played) / rate);
@@ -187,10 +187,10 @@ void finite_source() {
         missing += 257 - frames;
         check_accounting(player);
         if (frames != 257) {
-            check(std::all_of(output.begin(), output.begin() + 2 * frames,
+            check(std::all_of(output.data(), output.data() + 2 * frames,
                               [](auto x) { return x == 381; }),
                   "invalid last grain");
-            check(std::all_of(output.begin() + 2 * frames, output.end(),
+            check(std::all_of(output.data() + 2 * frames, output.data() + output.size(),
                               [](auto x) { return x == 0; }),
                   "missing tail not silent");
             break;

@@ -64,7 +64,7 @@ Vela. Region and hardware setup were unspecified. The two stationary blue rings 
 
 ### N64-005 — Widescreen Start menu border
 
-Press Start during gameplay with widescreen enabled. On Map the green grid extends beyond the metal rail. The owner identified this as an original-game bug and observed the gap on other pause pages. A PAL replay reproduced it at Goldwood. The candidate extends the horizontal coverage of the pause artwork when the setting is On. [Investigation and validation](../development/issues/widescreen-pause-border.md)
+Press Start during gameplay with widescreen enabled. On Map the green grid extends beyond the metal rail. The owner identified this as an original-game bug and observed the gap on other pause pages. A PAL replay reproduced it at Goldwood. Enabling the setting extends the outer metal frame across the pause pages. The PAL Map replay verified both settings. [Investigation and validation](../development/issues/widescreen-pause-border.md)
 
 ### N64-002: Texture wash over the Goldwood starting bridge (NTSC)
 

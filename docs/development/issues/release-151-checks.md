@@ -15,3 +15,5 @@ The policy suite found three native headers absent from the explicit evidence-in
 Both Linux GCC configurations passed all 123 tests. Clang flagged a signed/unsigned addition while numbering the pressed weapon key. The key index now uses the signed result type of the bit-count operation before the existing checked-width conversion.
 
 Clang also identified the signed loop index used to write the 40-by-40 controller texture. The row and column counters now use unsigned indices across the same fixed range.
+
+Clang flagged unsigned distances used with signed audio sample iterators. The bounded source-history erase now converts its offset explicitly. Comparisons in the audio fixture use contiguous sample pointers. Linux CI collects all failed Clang targets in each run.

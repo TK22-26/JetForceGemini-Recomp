@@ -9,7 +9,7 @@ Use the [issue index](development/issues/README.md) for full reproduction, attem
 
 | Problem | Current evidence and limit |
 |---|---|
-| [Widescreen pause border](development/issues/widescreen-pause-border.md) | The owner reports background visible beyond the metal frame on PAL pause pages. |
+| [Widescreen pause border](development/issues/widescreen-pause-border.md) | Fixed in the v1.5.1 candidate. Verified on PAL Map. Switching native bug fixes Off restores the gap. |
 | [White flash when selecting Juno](development/issues/juno-first-save-selection-flash.md) | Fixed in the November 28 local USA preview. A quick confirmation now preserves the room and Juno's teleporter effect at 120 FPS. |
 | [Vela exit door flicker in the Brig](development/issues/brig-exit-door-flicker.md) | Fixed in the November 28 local USA preview. The gold panel remained visible on the approach and while Juno stood at the locked door. |
 | [First-save freeze in the native bug fixes preview](development/issues/first-save-freeze-native-bugs-preview.md) | Fixed in the November 28 local USA preview with **Fix native N64 bugs** On. Off restores the original scheduler race that can freeze the Brig after loading the first save. |

@@ -62,7 +62,7 @@ class ClockedPlayback final {
         const auto history = 2 * hop_ + search_;
         if (cursor > history + frequency_ / 4) {
             const auto discard = cursor - history;
-            input_.erase(input_.begin(), input_.begin() + discard);
+            input_.erase(input_.begin(), input_.begin() + static_cast<std::ptrdiff_t>(discard));
             position_ -= static_cast<double>(discard);
         }
         const auto end = input_.size();

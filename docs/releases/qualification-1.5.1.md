@@ -8,7 +8,7 @@ The release branch targets v1.5.1 for Windows x64 with the USA, PAL and Japanese
 - [S.S. Anubis platform room](../development/issues/ss-anubis-moving-platform-slowdown.md) records the repeated slowdown, Modern camera cause and measured replay at about 119 presented frames per second.
 - [First-save Brig freeze](../development/issues/first-save-freeze-native-bugs-preview.md) records the USA On/Off replay and original scheduler checks for all three revisions.
 - The [Juno selection flash](../development/issues/juno-first-save-selection-flash.md) and [Brig exit flicker](../development/issues/brig-exit-door-flicker.md) share a raw-vertex colour-history fix. The USA D3D12 first-save replays covered character confirmation and the door approach.
-- The [widescreen pause frame](../development/issues/widescreen-pause-border.md) candidate targets the outer metal artwork across the pause pages. PAL image comparisons are in progress.
+- The [widescreen pause frame](../development/issues/widescreen-pause-border.md) fix covers the shared outer metal artwork. PAL Goldwood Map had 64 pixels of exposed grid in the sampled rails with the setting Off and zero with it On. The regional draw lists cover the other pages. The corrected 4:3 path has automated projection coverage.
 - The [Mizar investigation](../development/issues/github-mizar-eye-laser-crash.md) identifies the Enhanced Shadows failure and records regional fight checks. The [support investigation](../development/issues/support-fast-fail-capture.md) tracks the subsequent Windows Error Reporting integration.
 
 ## November 15 candidate history

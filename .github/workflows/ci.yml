@@ -76,7 +76,7 @@ jobs:
           ctest --preset linux -E "^jfg\.g2_trap_probe_runtime$"
           cmake --build --preset linux-release
           ctest --preset linux-release -E "^jfg\.g2_trap_probe_runtime$"
-          cmake --build --preset linux-clang
+          cmake --build --preset linux-clang -- -k 0
           ctest --preset linux-clang -E "^jfg\.g2_trap_probe_runtime$"
       - name: Build and test Windows Debug
         if: runner.os == 'Windows'
