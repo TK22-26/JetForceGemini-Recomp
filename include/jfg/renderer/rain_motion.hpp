@@ -76,7 +76,7 @@ public:
                     if (!std::isfinite(error) || std::abs(error)>1.0f) continuous=false;
                 }
                 if (continuous) {
-                    const auto interpolate=[alpha](int a,int b) {return int(std::lround(float(a)+(b-a)*alpha));};
+                    const auto interpolate=[alpha](int a,int b) {return int(std::lround(float(a)+static_cast<float>(b-a)*alpha));};
                     stroke.x0=interpolate(last->x0,d.x0);stroke.y0=interpolate(last->y0,d.y0);
                     stroke.x1=interpolate(last->x1,d.x1);stroke.y1=interpolate(last->y1,d.y1);
                     ++moving;

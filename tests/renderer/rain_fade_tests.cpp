@@ -614,7 +614,7 @@ void reticle_motion_follows_submitted_sight() {
   namespace sight=jfg::reticle;
   using namespace jfg::rain;
   auto prior=std::make_shared<sight::Frame>(), current=std::make_shared<sight::Frame>();
-  sight::Line line{{1,2,3,0,2},120,100,120,108,{{100*screen_width+120,0x800,0x1081,0x1281}}};
+  sight::Line line{{1,2,3,0,2},120,100,120,108,{{100*screen_width+120,0x800,0x1081,0x1281}}, {}};
   line.submitted_origin={{121,100}};
   prior->lines.push_back(line);
   line.x0++;line.x1++;line.pixels[0].offset++;

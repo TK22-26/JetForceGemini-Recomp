@@ -220,7 +220,7 @@ class ClockedPlayback final {
             have_overlap_ = false;
         } else {
             position_ =
-                (std::min)(static_cast<double>(input_.size()), position_ + stage_size_ * speed);
+                (std::min)(static_cast<double>(input_.size()), position_ + static_cast<double>(stage_size_) * speed);
             std::memcpy(overlap_.data(), input_.data() + start + hop_, hop_ * sizeof(Frame));
             have_overlap_ = true;
             stage_stretched_ = true;

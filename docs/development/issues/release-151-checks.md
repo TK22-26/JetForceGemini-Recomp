@@ -7,3 +7,5 @@ The VI-clock test uses distinct parameter names. The crash fixture selects the C
 The Linux rerun reached the SI DMA reply test and flagged its literal byte-lane XOR as a possible exponentiation typo. Naming the guest reply offset keeps the native word-swapped indexing and makes the intent explicit.
 
 The Linux build also flagged implicit integer-to-float conversions in the weapon HUD bounds, its tests and the interpolation fixtures. The corrected expressions use explicit conversions at the arithmetic boundaries.
+
+Subsequent Linux compilation found the same implicit conversions in rain and reticle interpolation and in the audio staging position. Those conversions are now explicit. A reticle test initializes its optional origin explicitly.

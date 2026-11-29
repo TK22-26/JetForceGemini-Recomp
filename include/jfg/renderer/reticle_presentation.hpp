@@ -118,8 +118,8 @@ inline bool sample(const Interval& pair,float alpha,std::vector<BrushRect>& rect
         const int dx=(*b.submitted_origin)[0]-b.x0, dy=(*b.submitted_origin)[1]-b.y0;
         moving |= dx!=0 || dy!=0;
         for (const auto& p:b.pixels)
-            rects.push_back({float(p.offset%rain::screen_width)+dx*alpha,
-                float(p.offset/rain::screen_width)+dy*alpha,1,1,p.add_rgb});
+            rects.push_back({float(p.offset%rain::screen_width)+static_cast<float>(dx)*alpha,
+                float(p.offset/rain::screen_width)+static_cast<float>(dy)*alpha,1,1,p.add_rgb});
     }
     return moving;
 }
