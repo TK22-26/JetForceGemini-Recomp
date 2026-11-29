@@ -1,5 +1,7 @@
 # First save freezes in the S.S. Anubis Brig
 
+The fixes in this record shipped in [v1.5.1 for Windows x64](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.1). [Publication checks and regional scope](../../releases/qualification-1.5.1.md#published-windows-package)
+
 **Fixed and verified in the local November 28 USA preview with Fix native N64 bugs On.** The November 27 preview could stop accepting input after the first save loaded and Juno started moving in room 241. This blocked further play until restart. The owner reported it in ordinary launcher Play at 120 FPS. Selecting the slot alone did not trigger it consistently. The Flash save matched the staged checkpoint byte for byte.
 
 ## Evidence and cause

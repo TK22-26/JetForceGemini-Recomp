@@ -1,5 +1,7 @@
 # White flash when selecting Juno on the first save
 
+The fixes in this record shipped in [v1.5.1 for Windows x64](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.1). [Publication checks and regional scope](../../releases/qualification-1.5.1.md#published-windows-package)
+
 **Fixed and verified in the local November 28 USA preview at 120 FPS.** Selecting Juno during the camera pan previously washed the room nearly white for a single game update. Gameplay continued.
 
 ## Reproduction and evidence

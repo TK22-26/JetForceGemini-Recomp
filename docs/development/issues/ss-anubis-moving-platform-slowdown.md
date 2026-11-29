@@ -1,5 +1,7 @@
 # SS Anubis slowdown at one spot in the moving-platform room
 
+The fixes in this record shipped in [v1.5.1 for Windows x64](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.1). [Publication checks and regional scope](../../releases/qualification-1.5.1.md#published-windows-package)
+
 **Fixed in local US Play. Owner recheck and public release are pending.** On November 27 the
 owner reported reproducible slowdown at one spot in the SS Anubis room with
 moving platforms. The Live Map window was open and the owner reported a widescreen view. Other parts of

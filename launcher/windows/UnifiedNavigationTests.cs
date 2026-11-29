@@ -3,6 +3,7 @@ using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.Serialization.Json;
+using System.Runtime.InteropServices;
 using System.Threading;
 namespace JfgLauncher {
  internal static class UnifiedNavigationTests {
@@ -28,11 +29,26 @@ namespace JfgLauncher {
       offers=new[]{new MapNpcOffer{id="4:0",kind="item",scope="current_character",conditions=new MapNpcCondition[0],consumed_items=new int[0],status="available",action=0,item=1,reward="Red key"}}}}};
    map.Live.box_jump=new MapJump{button=32768,calibrated=true,velocity=17.5f,gravity=1,apex=153,fit_error=0};return map;
   }
+  private const uint MoveFileReplaceExisting = 1, MoveFileWriteThrough = 8;
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+  private static extern bool MoveFileExW(string source, string destination, uint flags);
   private static void Write(string directory,string name,object value,Type type) {
    string file=Path.Combine(directory,name),temp=file+".fixture";
    using(var output=File.Create(temp))new DataContractJsonSerializer(type).WriteObject(output,value);
-   for(int i=0;;i++)try{if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);break;}
-    catch(IOException){if(i==10)throw;Thread.Sleep(10);}
+   for (int attempt = 0;; ++attempt) {
+    try {
+     if (Environment.OSVersion.Platform == PlatformID.Win32NT) {
+      // Use the native AsyncSnapshots publisher's replacement and sharing semantics.
+      if (!MoveFileExW(temp, file, MoveFileReplaceExisting | MoveFileWriteThrough))
+       throw new IOException("Could not publish the fixture snapshot.", new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+     } else if (File.Exists(file)) File.Replace(temp, file, null);
+     else File.Move(temp, file);
+     return;
+    } catch (IOException) {
+     if (attempt == 10) throw;
+     Thread.Sleep(10);
+    }
+   }
   }
   private static void Publish(string directory,MapSnapshot map) {
    map.Live.timestamp_ms=NavigationExplorer.Clock;++map.Live.update;

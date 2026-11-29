@@ -8,10 +8,10 @@ Use the [issue index](development/issues/README.md) for full reproduction, attem
 
 | Problem | Current evidence and limit |
 |---|---|
-| [Widescreen pause border](development/issues/widescreen-pause-border.md) | Fixed in the v1.5.1 candidate. Verified on PAL Map. Switching native bug fixes Off restores the gap. |
-| [White flash when selecting Juno](development/issues/juno-first-save-selection-flash.md) | Fixed in the November 28 local USA preview. A quick confirmation now preserves the room and Juno's teleporter effect at 120 FPS. |
-| [Vela exit door flicker in the Brig](development/issues/brig-exit-door-flicker.md) | Fixed in the November 28 local USA preview. The gold panel remained visible on the approach and while Juno stood at the locked door. |
-| [First-save freeze in the native bug fixes preview](development/issues/first-save-freeze-native-bugs-preview.md) | Fixed in the November 28 local USA preview with **Fix native N64 bugs** On. Off restores the original scheduler race that can freeze the Brig after loading the first save. |
+| [Widescreen pause border](development/issues/widescreen-pause-border.md) | Released in v1.5.1. Verified on PAL Map. Switching native bug fixes Off restores the gap. |
+| [White flash when selecting Juno](development/issues/juno-first-save-selection-flash.md) | Released in v1.5.1. In the USA replay, a quick confirmation now preserves the room and Juno's teleporter effect at 120 FPS. |
+| [Vela exit door flicker in the Brig](development/issues/brig-exit-door-flicker.md) | Released in v1.5.1. In the USA replay, the gold panel remained visible on the approach and while Juno stood at the locked door. |
+| [First-save freeze in the native bug fixes preview](development/issues/first-save-freeze-native-bugs-preview.md) | Released in v1.5.1 and verified in the USA Brig with **Fix native N64 bugs** On. Off restores the original scheduler race that can freeze the Brig after loading the first save. |
 | [Shelved investigation renewal](development/issues/supervisor-owner-renewal.md) | The replacement ran under Windows process containment on the original investigation after an initial Store Python launch failed. |
 | [Missing fast-fail crash stacks](development/issues/support-fast-fail-capture.md) | v1.5.1 candidate passes fatal-exit, ZIP, Proton and regional native lifecycle checks; live freeze helper works. Owner review/release pending. The #64 cause has since been reproduced (Enhanced Shadows); see its record. Working-tree candidate `fix24` captures fast-fail crashes on Windows through a Windows Error Reporting module instead of a debugger; it is built and checked on the release lanes and awaits owner review. |
 | [Outer aiming reticle](development/issues/reticle-outline-interpolation.md) | Owner confirmed the local USA Bog reticle fix at 120 FPS on November 24. Release pending. |
