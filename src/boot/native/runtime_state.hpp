@@ -545,9 +545,10 @@ struct State : JfgOriginalTimingFast {
   jfg::rain::Runtime rain_fade;
   struct QueuedReticleLine {
     unsigned entry;
-    std::uint64_t tick;
+    std::uint64_t output_serial, draw_serial;
     jfg::reticle::Line line;
   };
+  std::uint64_t reticle_output_serial = 0, reticle_draw_serial = 0;
   std::array<std::vector<QueuedReticleLine>,2> reticle_queues;
 #endif
   bool os_initialized = false;
@@ -617,7 +618,7 @@ struct State : JfgOriginalTimingFast {
   bool vi_blacked = true;
   std::uint64_t vi_retraces = 0U;
   std::uint64_t vi_frames = 0U;
-  std::uint64_t last_vi_interrupt_count = 0U;
+  jfg::PresentationFieldTime last_vi_interrupt{};
   std::uint64_t vi_interrupts = 0U;
   std::uint64_t vi_messages_delivered = 0U;
   std::uint32_t retrace_target = 3U;

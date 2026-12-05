@@ -3,6 +3,7 @@
 // SkipBuffering's scene. Retain only the changed pixels, with bounded lifetime.
 #include "hle/rt64_state.h"
 #include "rt64_present_source.hpp"
+#include "jfg/renderer/reticle_presentation.hpp"
 #include <optional>
 #include "jfg/renderer/interpolation_bridge.hpp"
 #include <array>
@@ -72,13 +73,14 @@ inline std::optional<RT64::VI> confirmed_scanout(const RT64::Framebuffer& fb,
     return {};
 }
 inline std::shared_ptr<const CpuOverlayFrame> cpu_overlay_for(
-        std::uint32_t address, std::uint64_t tick) {
+        std::uint32_t address, std::uint64_t tick, const reticle::Frame* sight=nullptr) {
     auto& storage = cpu_overlay_storage();
     const std::scoped_lock lock(storage.mutex);
     std::shared_ptr<const CpuOverlayFrame> result;
     for (const auto& frame : storage.frames) {
         if (frame && frame->valid && frame->address == address &&
-            frame->tick <= tick && tick - frame->tick <= 2U &&
+            frame->tick <= tick && (tick - frame->tick <= 2U ||
+                (sight && sight->address==address && frame->tick==sight->tick)) &&
             (!result || frame->tick > result->tick ||
                 (frame->tick == result->tick && frame->sequence > result->sequence))) result = frame;
     }

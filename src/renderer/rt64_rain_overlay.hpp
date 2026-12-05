@@ -81,32 +81,45 @@ public:
 #endif
     }
     bool draw(RT64::RenderWorker* worker,bool dxil,RT64::RenderTarget& target,
-              const RT64::FramebufferChange& change,unsigned address,std::uint64_t tick,float alpha,
-              rain::PresentedRainInterval& interval,reticle::PresentedInterval& reticle_interval) {
+              const RT64::FramebufferChange* change,unsigned address,std::uint64_t tick,float alpha,
+              rain::PresentedRainInterval& interval,reticle::PresentedInterval& reticle_interval,
+              const PresentationReticle& owned) {
 #if defined(_WIN32)
         using namespace plume;
         if (!(alpha>0.0f && alpha<=1.0f)) return false;
-        if (target.multisampling.sampleCount>1U || change.width<rain::screen_width ||
-            change.height<rain::screen_height || !change.pixelTexture || !change.booleanTexture) {
+        if (target.multisampling.sampleCount>1U || (!change && !owned.strokes)) return false;
+        if (change && (change->width<rain::screen_width || change->height<rain::screen_height ||
+                       !change->pixelTexture || !change->booleanTexture)) {
             if (jfg::interpolation_trace_enabled())
-                jfg::trace_interpolation("rain-surface-unavailable", tick, address, change.width,
-                    change.height, target.multisampling.sampleCount, alpha,
-                    change.pixelTexture ? 1U : 0U, change.booleanTexture ? 1U : 0U);
+                jfg::trace_interpolation("rain-surface-unavailable", tick, address, change->width,
+                    change->height, target.multisampling.sampleCount, alpha,
+                    change->pixelTexture ? 1U : 0U, change->booleanTexture ? 1U : 0U);
             return false;
         }
         // Both CPU effects use the same saved framebuffer. The rain setting only
         // controls weather, so the sight can still be presented on its own.
         const rain::RainInterval no_rain{};
-        const auto& frames=alpha<1.0f && rain::presentation_rain_enabled() ? interval.resolve(address,tick) : no_rain;
+        const auto& frames=change && alpha<1.0f && rain::presentation_rain_enabled() ? interval.resolve(address,tick) : no_rain;
         unsigned moving=0;
-        const auto& sight=reticle_interval.resolve(address,tick);
-        bool move_reticle=reticle::sample(sight,alpha,brush_rects_);
-        auto pixels=motion_.sample(frames,alpha,moving,move_reticle?&sight.current->edits:nullptr);
-        if (!pixels && move_reticle) {
+        const bool bound=owned.strokes && owned.strokes->address==address;
+        const reticle::Interval empty{};
+        const bool starting=owned.strokes && !owned.strokes->starting_brush.empty();
+        const auto& sight=(bound || starting) ? empty : reticle_interval.resolve(address,tick);
+        const auto& strokes=bound ? owned.strokes : sight.current;
+        const bool erase_reticle=bound && strokes->released_draw;
+        bool move_reticle=bound ? reticle::sample(*strokes,owned.matched ? alpha : 1.0f,brush_rects_)
+                                : reticle::sample(sight,alpha,brush_rects_);
+        if (!change) {
+            if (starting) brush_rects_=owned.strokes->starting_brush;
+            if (!bound || erase_reticle || brush_rects_.empty()) return false;
+            move_reticle=true;
+        }
+        auto pixels=change ? motion_.sample(frames,alpha,moving,(move_reticle || erase_reticle)?&strokes->edits:nullptr) : nullptr;
+        if (change && !pixels && move_reticle) {
             move_reticle=false;
             pixels=motion_.sample(frames,alpha,moving);
         }
-        if (!pixels) {
+        if (change && !pixels) {
             if (jfg::interpolation_trace_enabled())
                 jfg::trace_interpolation("rain-history-unavailable", tick, address,
                     frames.current ? unsigned(frames.current->drops.size()) : 0U,
@@ -115,18 +128,25 @@ public:
                     frames.current ? frames.current->tick : 0U);
             return false;
         }
-        const auto bytes=pixels->size()*sizeof(rain::OverlayPixel);
         prepare(worker->device,dxil,target.usesHDR);
         if (used_==slots_.size()) {
             Slot slot;
             slot.descriptors=std::make_unique<Descriptors>(worker->device);
-            slot.pixels=worker->device->createBuffer(RenderBufferDesc::UploadBuffer(bytes,RenderBufferFlag::STORAGE));
             slots_.push_back(std::move(slot));
         }
         auto& slot=slots_[used_++];
-        auto* destination=slot.pixels->map();
-        std::memcpy(destination,pixels->data(),bytes);
-        slot.pixels->unmap();
+        auto& d=*slot.descriptors;
+        if (pixels) {
+            const auto bytes=pixels->size()*sizeof(rain::OverlayPixel);
+            if (!slot.pixels)
+                slot.pixels=worker->device->createBuffer(RenderBufferDesc::UploadBuffer(bytes,RenderBufferFlag::STORAGE));
+            auto* destination=slot.pixels->map();
+            std::memcpy(destination,pixels->data(),bytes);
+            slot.pixels->unmap();
+            d.setTexture(d.color,change->pixelTexture.get(),RenderTextureLayout::SHADER_READ);
+            d.setTexture(d.mask,change->booleanTexture.get(),RenderTextureLayout::SHADER_READ);
+            d.setBuffer(d.rain,slot.pixels.get(),bytes,RenderBufferStructuredView(sizeof(rain::OverlayPixel)));
+        }
         const auto brush_bytes=(std::max)(std::size_t(1),brush_rects_.size())*sizeof(reticle::BrushRect);
         if (brush_bytes>slot.brush_capacity) {
             slot.brush_capacity=brush_bytes;
@@ -137,18 +157,17 @@ public:
             std::memcpy(upload,brush_rects_.data(),brush_bytes);
             slot.brush_pixels->unmap();
         }
-        auto& d=*slot.descriptors;
         d.setBuffer(d.brushes,slot.brush_pixels.get(),slot.brush_capacity,RenderBufferStructuredView(sizeof(reticle::BrushRect)));
-        d.setTexture(d.color,change.pixelTexture.get(),RenderTextureLayout::SHADER_READ);
-        d.setTexture(d.mask,change.booleanTexture.get(),RenderTextureLayout::SHADER_READ);
-        d.setBuffer(d.rain,slot.pixels.get(),bytes,RenderBufferStructuredView(sizeof(rain::OverlayPixel)));
         auto* cmd=worker->commandList.get();
         target.setupColorFramebuffer(worker);
-        RenderTextureBarrier barriers[]={
-            RenderTextureBarrier(target.texture.get(),RenderTextureLayout::COLOR_WRITE),
-            RenderTextureBarrier(change.pixelTexture.get(),RenderTextureLayout::SHADER_READ),
-            RenderTextureBarrier(change.booleanTexture.get(),RenderTextureLayout::SHADER_READ)};
-        cmd->barriers(RenderBarrierStage::GRAPHICS,barriers,3);
+        cmd->barriers(RenderBarrierStage::GRAPHICS,
+            RenderTextureBarrier(target.texture.get(),RenderTextureLayout::COLOR_WRITE));
+        if (change) {
+            RenderTextureBarrier barriers[]={
+                RenderTextureBarrier(change->pixelTexture.get(),RenderTextureLayout::SHADER_READ),
+                RenderTextureBarrier(change->booleanTexture.get(),RenderTextureLayout::SHADER_READ)};
+            cmd->barriers(RenderBarrierStage::GRAPHICS,barriers,2);
+        }
         cmd->setFramebuffer(target.textureFramebuffer.get());
         const float sx=target.resolutionScale.x,sy=target.resolutionScale.y;
         const float scale=(std::min)(sx,sy);
@@ -160,21 +179,25 @@ public:
         cmd->setVertexBuffers(0,nullptr,0,nullptr);
         cmd->setGraphicsPipelineLayout(layout_.get());
         cmd->setGraphicsDescriptorSet(d.get(),0);
-        const unsigned constants[4]={rain::screen_width,rain::screen_height,0,0};
-        cmd->setPipeline(edits_.get());cmd->setGraphicsPushConstants(0,constants);
-        cmd->drawInstanced(3,1,0,0);
+        if (change) {
+            const unsigned constants[4]={rain::screen_width,rain::screen_height,0,0};
+            cmd->setPipeline(edits_.get());
+            cmd->setGraphicsPushConstants(0,constants);
+            cmd->drawInstanced(3,1,0,0);
+        }
         if (moving) {cmd->setPipeline(drops_.get());cmd->drawInstanced(3,1,0,0);}
         if (move_reticle) {
             cmd->setPipeline(brush_.get());cmd->drawInstanced(6,unsigned(brush_rects_.size()),0,0);
-            jfg::trace_interpolation("reticle-intermediate",tick,address,unsigned(sight.current->lines.size()),
-                unsigned(brush_rects_.size()),unsigned(sight.current->edits.size()),alpha,sight.previous->tick,sight.current->tick);
+            jfg::trace_interpolation(change ? "reticle-intermediate" : "reticle-brush-only",tick,address,unsigned(strokes->lines.size()),
+                unsigned(brush_rects_.size()),unsigned(strokes->edits.size()),alpha,starting ? strokes->starting_draw :
+                (bound ? strokes->lines.front().submitted_draw : sight.previous->tick),strokes->tick);
         }
         target.markForResolve();
         if (moving) jfg::trace_interpolation("rain-intermediate",tick,address,unsigned(frames.current->drops.size()),moving,
             unsigned(frames.current->edits.size()),alpha,frames.previous->tick,frames.current->tick);
         return true;
 #else
-        (void)worker;(void)dxil;(void)target;(void)change;(void)address;(void)tick;(void)alpha;(void)interval;(void)reticle_interval;return false;
+        (void)worker;(void)dxil;(void)target;(void)change;(void)address;(void)tick;(void)alpha;(void)interval;(void)reticle_interval;(void)owned;return false;
 #endif
     }
 };

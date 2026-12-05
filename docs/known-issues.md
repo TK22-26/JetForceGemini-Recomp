@@ -1,6 +1,6 @@
 # Known issues
 
-Reviewed November 28, 2026. Each entry identifies its tested build and remaining verification. The [latest stable release](https://github.com/TK22-26/JetForceGemini-Recomp/releases/latest) lists the published Windows package.
+Reviewed December 5, 2026. Each entry identifies its tested build and remaining verification. The [latest stable release](https://github.com/TK22-26/JetForceGemini-Recomp/releases/latest) lists the published Windows package.
 Use the [issue index](development/issues/README.md) for full reproduction, attempts, causes and evidence;
 [project status](status.md) and the [changelog](../CHANGELOG.md) describe delivered features.
 
@@ -8,6 +8,7 @@ Use the [issue index](development/issues/README.md) for full reproduction, attem
 
 | Problem | Current evidence and limit |
 |---|---|
+| [Main-menu character stutter](development/issues/controller-connection-stutter.md) | Corrected in the v1.5.2 candidate. The USA preview recovers after one hitch in Direct3D 12 and Vulkan. The black transition also occurs in the original game. |
 | [Widescreen pause border](development/issues/widescreen-pause-border.md) | Released in v1.5.1. Verified on PAL Map. Switching native bug fixes Off restores the gap. |
 | [White flash when selecting Juno](development/issues/juno-first-save-selection-flash.md) | Released in v1.5.1. In the USA replay, a quick confirmation now preserves the room and Juno's teleporter effect at 120 FPS. |
 | [Vela exit door flicker in the Brig](development/issues/brig-exit-door-flicker.md) | Released in v1.5.1. In the USA replay, the gold panel remained visible on the approach and while Juno stood at the locked door. |

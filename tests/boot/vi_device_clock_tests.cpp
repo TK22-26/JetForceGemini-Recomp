@@ -1,4 +1,6 @@
 #include "jfg/boot/vi_device_clock.hpp"
+#include "guest_memory.hpp"
+#include "jfg/renderer/presentation_cadence.hpp"
 #include <cstdlib>
 #include <iostream>
 using namespace jfg::boot;
@@ -10,6 +12,42 @@ static ViDeviceClock configured(DeviceClocks clocks, unsigned vertical,unsigned 
   return vi;
 }
 int main() {
+  // One host stall can span many electrical retraces and still deliver a
+  // single pending interrupt. Keep the event ordinal paired with the Count
+  // originally scheduled, even when VI_CURRENT has already advanced the scan.
+  {
+    using jfg::boot::native::detail::MmioTrace;
+    MmioTrace bus;
+    bus.vi_clock = configured(kNtscDeviceClocks, 525, 3093, 0x0c150c15);
+    bus.schedule_vi_interrupt();
+    const auto stamp = [&bus]() -> jfg::PresentationFieldTime {
+      return {bus.next_vi_event, bus.vi_next, bus.vi_clock.clocks().count_hz};
+    };
+    const auto first = stamp();
+    auto future = bus.vi_clock;
+    for (unsigned i = 0; i < 15; ++i) {
+      const auto edge = future.deadline();
+      check(edge && future.advance(*edge), "advance to a real scan interrupt");
+    }
+    const auto following = future.deadline();
+    check(following && bus.vi_clock.current(*following - 1U).has_value(),
+          "read the beam after fifteen electrical interrupts");
+    const auto pending = stamp();
+    check(pending.field == first.field && pending.count == first.count,
+          "the pending dispatch retains its original field and deadline");
+    bus.schedule_vi_interrupt();
+    const auto resumed = stamp();
+    const auto stale = jfg::PresentationInterval::between(1U, 60U, pending, resumed);
+    check(resumed.field - pending.field == 15U && !stale.count_frequency,
+          "an overdue dispatch cannot spend fifteen fields on one game tick");
+    check(bus.vi_clock.advance(resumed.count), "deliver the resumed interrupt");
+    bus.schedule_vi_interrupt();
+    const auto next = stamp();
+    const auto normal = jfg::PresentationInterval::between(1U, 60U, resumed, next);
+    check(normal.count_frequency == kNtscDeviceClocks.count_hz &&
+          normal.elapsed_cycles == next.count - resumed.count,
+          "the following on-time tick immediately resumes measured timing");
+  }
   {
     auto field = configured(kNtscDeviceClocks, 524U, 3093U, 0x0c150c15U);
     check(!field.first_visible_line_in_field(), "blank display has no active line");

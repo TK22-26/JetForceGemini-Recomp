@@ -43,6 +43,12 @@ never uploaded. Original game content remains the property of its respective own
 | Optional Mods actions | Exit warps, health/enemy settings, weapon grants and Floyd unlock, with native eligibility and acknowledgement where applicable |
 | Launcher services | Settings, portable storage, local support ZIPs and optional stable-release update checks |
 
+### Changes in v1.5.2
+
+The center crosshair and its outline now move together when aiming above the original frame rate. The main-menu characters also recover smoothly after a brief hitch. The black transition into the title sequence follows the original game.
+
+[Download the three-region Windows package](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.2) | [Verification and regional coverage](docs/releases/qualification-1.5.2.md)
+
 ### Changes in v1.5.1
 
 The three-region Windows package is available from the [v1.5.1 release](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.1).

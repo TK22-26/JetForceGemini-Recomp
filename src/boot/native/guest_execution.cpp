@@ -452,7 +452,7 @@ static void submit_completed_video(State& state, std::uint32_t target,
   state.last_rt64_error =
       state.rt64_shell->present(capture_frame,
           std::as_bytes(std::span(state.rdram,kRdramSize)), device_field,
-          {state.vi_frames, state.last_vi_interrupt_count, hardware_clocks().count_hz});
+          state.last_vi_interrupt);
   if(transition_capture && state.last_rt64_error==jfg::Rt64ShellError::none) {
     const auto frame=state.rt64_shell->last_presented_frame();
     if(frame.valid() && frame.width<=8192U && frame.height<=8192U) {
@@ -6857,7 +6857,7 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
         case ReferenceEvent::vi:
           mmio.mi_pending |= 8U;
           ++state.vi_frames;
-          state.last_vi_interrupt_count = mmio.vi_next;
+          state.last_vi_interrupt = {mmio.next_vi_event, mmio.vi_next, hardware_clocks().count_hz};
 #if defined(_WIN32) && defined(JFG_PHASE8_LIVE_RUNTIME)
           if (state.ground_trace_enabled) flight_timing::ground_video_field(state, mmio.vi_clock);
 #endif
@@ -6949,7 +6949,7 @@ extern "C" JFG_EXECUTION_NOINLINE void jfg_phase9_execution_probe_slow(unsigned 
           if (!mmio.vi_clock.advance(state.cpu_count))
             fail_closed_dispatch(state,"guest-device","vi-clock-overflow",pc);
           mmio.mi_pending=(mmio.mi_pending&~8U)|(mmio.vi_clock.interrupt()?8U:0U);
-          mmio.vi_next=mmio.vi_clock.deadline().value_or(UINT64_MAX);
+          mmio.schedule_vi_interrupt();
           if (!service_host_audio(state, true))
             fail_closed_dispatch(state, "audio", "host-device", pc);
           break;

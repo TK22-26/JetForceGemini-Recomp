@@ -911,8 +911,8 @@ bool execute_live_graphics_task(State &state, hle::GuestMemory &memory) {
         state.vi_retraces,[&state](std::uint32_t address) {
           return translate_live_graphics_address(state,address);
         });
-    if (state.present_at_device_field && state.last_vi_interrupt_count) {
-      scene.field_time = {state.vi_frames, state.last_vi_interrupt_count, hardware_clocks().count_hz};
+    if (state.present_at_device_field && state.last_vi_interrupt.count) {
+      scene.field_time = state.last_vi_interrupt;
     }
     const jfg::PresentationGuestView fade_ram({
         reinterpret_cast<const std::uint8_t*>(pending.rdram->data()),pending.rdram->size()});

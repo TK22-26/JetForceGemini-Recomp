@@ -628,6 +628,76 @@ void reticle_motion_follows_submitted_sight() {
   CHECK(rects.front().rgb==0x800);
   CHECK(sight::sample(pair,0.75f,rects) && rects.front().x==181 && rects.front().y==154);
   CHECK(sight::sample(pair,1.0f,rects) && rects.front().x==201 && rects.front().y==172);
+  sight::Line start_line{};
+  start_line.x0=147;start_line.x1=155;start_line.y0=start_line.y1=120;
+  const auto horizontal=sight::submitted_axis_stroke(start_line);
+  CHECK(horizontal && horizontal->x==147 && horizontal->y==120 &&
+        horizontal->width==9 && horizontal->height==1 && horizontal->rgb==0x800U);
+  start_line.key.style=0x40U;start_line.x0=start_line.x1=165;
+  start_line.y0=102;start_line.y1=110;
+  const auto vertical=sight::submitted_axis_stroke(start_line);
+  CHECK(vertical && vertical->width==1 && vertical->height==9 && vertical->rgb==0x800U);
+  start_line.key.style=0x10;
+  CHECK(sight::submitted_axis_stroke(start_line)->rgb==0x180000U);
+  start_line.key.style=0x20;
+  CHECK(sight::submitted_axis_stroke(start_line)->rgb==0x1000U);
+  start_line.key.style=0x80;
+  CHECK(sight::submitted_axis_stroke(start_line)->rgb==0x600U);
+  start_line.key.style=2;
+  CHECK(!sight::submitted_axis_stroke(start_line));
+  start_line.key.style=0;start_line.x0--;
+  CHECK(!sight::submitted_axis_stroke(start_line));
+  auto starting=std::make_shared<sight::Frame>();
+  starting->starting_draw=26;
+  starting->starting_brush.push_back(*horizontal);
+  {
+    auto& h=sight::history();
+    std::scoped_lock lock(h.mutex);
+    h.frames[0]=starting;
+  }
+  CHECK(sight::for_draw(26)==starting && !sight::for_draw(27));
+  CHECK(!sight::released_after(26,starting->tick));
+  sight::reset();
+  // The sight draw pins exactly its own CPU pass across framebuffer recycling.
+  current->lines.front().submitted_draw=27;
+  prior->tick=3510;current->tick=3517;
+  prior->address=current->address=0x110000U;
+  {
+    auto& h=sight::history();
+    std::scoped_lock lock(h.mutex);
+    h.frames[0]=prior;h.frames[1]=current;
+  }
+  CHECK(!sight::interval(current->address,3518).current);
+  CHECK(!sight::for_draw(0) && !sight::for_draw(26));
+  const auto owned=sight::for_draw(27);
+  CHECK(owned==current);
+  sight::reset();
+  CHECK(!sight::for_draw(27) && sight::sample(*owned,0.5f,rects));
+  CHECK(rects.size()==1 && rects.front().x==161 && rects.front().y==136);
+  auto ambiguous=std::make_shared<sight::Frame>(*owned);
+  ambiguous->lines.push_back(ambiguous->lines.front());
+  ambiguous->lines.back().submitted_draw=28;
+  {
+    auto& h=sight::history();
+    std::scoped_lock lock(h.mutex);
+    h.frames[0]=ambiguous;
+  }
+  CHECK(!sight::for_draw(27) && !sight::for_draw(28));
+  sight::reset();
+  auto released=std::make_shared<sight::Frame>(*owned);
+  released->tick=117;
+  released->released_draw=27;
+  auto cleared=std::make_shared<sight::Frame>();
+  cleared->tick=126;
+  {
+    auto& h=sight::history();
+    std::scoped_lock lock(h.mutex);
+    h.frames[0]=released;
+    h.frames[1]=cleared;
+  }
+  CHECK(!sight::released_after(27,116) && sight::released_after(27,119)==released);
+  CHECK(!sight::released_after(26,119) && !sight::released_after(27,126));
+  sight::reset();
   current->lines.front().submitted_origin.reset();
   CHECK(!sight::sample(pair,0.5f,rects));
   current->lines.front().submitted_origin={{201,172}};

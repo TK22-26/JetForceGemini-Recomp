@@ -33,11 +33,11 @@ int main() {
     jfg::PresentationIdentityTracker tracker{jfg::test::renderer_layout};
     constexpr unsigned matrix=0x80001000U,vertices=0xD011C0U,triangles=vertices+120U;
     const auto resolve=[](unsigned address){return address-0xD00000U;};
-    tracker.aim_sight(bytes,matrix,vertices,triangles,3,7,100);
+    tracker.aim_sight(bytes,matrix,vertices,triangles,3,7,100,27);
     const auto scene=tracker.capture(bytes,102,resolve);
     require(scene.aim_sights.size()==1U);
     const auto& sight=scene.aim_sights.front();
-    require(sight.player==3 && sight.weapon==7 && sight.matrix==0x1000U);
+    require(sight.player==3 && sight.weapon==7 && sight.matrix==0x1000U && sight.draw_serial==27);
     for (unsigned corner=0;corner<12;++corner)
       require(sight.owns_corner(0x11C0U+10U*corner,0x1238U+16U*(corner/3U)+4U*(1U+corner%3U)));
     require(!sight.owns_corner(0x11C1U,0x123CU));

@@ -14,8 +14,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("JFG Launcher")]
 [assembly: AssemblyDescription("Jet Force Gemini Recomp; import your own ROM once")]
-[assembly: AssemblyVersion("1.5.1.0")]
-[assembly: AssemblyInformationalVersion("1.5.1")]
+[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyInformationalVersion("1.5.2")]
 
 namespace JfgLauncher
 {

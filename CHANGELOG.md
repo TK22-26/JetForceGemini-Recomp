@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.2
+
+- Keep the center crosshair and its outline together between game updates, including rapid aim movements.
+- Recover normal animation timing after delayed video interrupts. This resolves the repeated freezes and bursts when characters appear on the main menu.
+
+[Verification and regional coverage](docs/releases/qualification-1.5.2.md).
+
 ## 1.5.1
 
 The [qualification record](docs/releases/qualification-1.5.1.md) tracks the patch candidate.

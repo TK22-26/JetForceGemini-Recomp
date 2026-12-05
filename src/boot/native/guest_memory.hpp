@@ -29,6 +29,14 @@ struct MmioTrace final {
   bool native_rom_completion = false;
   std::uint64_t guest_count = 0U;
   std::uint64_t vi_next = 0U;
+  std::uint64_t next_vi_event = 0U;
+
+  void schedule_vi_interrupt() noexcept {
+    // Keep the electrical event ordinal with its Count deadline. A later
+    // VI_CURRENT read may advance the raster before dispatch observes it.
+    vi_next = vi_clock.deadline().value_or(UINT64_MAX);
+    next_vi_event = vi_clock.events() + 1U;
+  }
   std::uint64_t vi_visible_at = UINT64_MAX;
   bool observe_visible_fields = false;
   bool visible_field_sampled = false;

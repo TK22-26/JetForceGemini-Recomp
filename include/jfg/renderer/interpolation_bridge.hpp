@@ -107,6 +107,10 @@ struct PresentationOutputSample {
     unsigned source = 0, frame = 0, count = 0;
     float alpha = 1.0f;
 };
+struct RenderedPresentationOutput {
+    PresentationOutputSample sample;
+    PresentationReticle reticle;
+};
 // Private capture qualification: select an actual output phase, rather than
 // repeatedly capturing only the base image. Requires interpolation tracing.
 inline PresentationOutputSample& current_capture_output() {
@@ -172,23 +176,23 @@ inline bool diagnostic_present_overlay_baseline() {
 // bounded per-output state independent of optional diagnostic file logging.
 struct PresentationOutputState {
     std::mutex mutex;
-    std::map<std::pair<const void*, unsigned>, PresentationOutputSample> samples;
+    std::map<std::pair<const void*, unsigned>, RenderedPresentationOutput> samples;
 };
 inline PresentationOutputState& presentation_output_state() {
     static PresentationOutputState state; return state;
 }
 inline void record_presentation_output(const void* counters, unsigned index,
-        PresentationOutputSample sample) {
+        PresentationOutputSample sample, PresentationReticle reticle = {}) {
     auto& state = presentation_output_state();
     const std::scoped_lock lock(state.mutex);
-    state.samples[{counters,index}] = sample;
+    state.samples[{counters,index}] = {sample,std::move(reticle)};
 }
-inline PresentationOutputSample presentation_output_sample(const void* counters,
+inline RenderedPresentationOutput rendered_presentation_output(const void* counters,
         unsigned index) {
     auto& state = presentation_output_state();
     const std::scoped_lock lock(state.mutex);
     const auto it = state.samples.find({counters,index});
-    return it == state.samples.end() ? PresentationOutputSample{} : it->second;
+    return it == state.samples.end() ? RenderedPresentationOutput{} : it->second;
 }
 // Baseline geometry matching is an explicit investigation comparison, not
 // required to record the final interpolation decisions during owner play.

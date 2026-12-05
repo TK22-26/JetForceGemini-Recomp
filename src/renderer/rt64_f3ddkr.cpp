@@ -1,3 +1,4 @@
+#include "jfg/renderer/reticle_presentation.hpp"
 #include "jfg/renderer/tracer_presentation.hpp"
 #include "jfg/runtime/cutscene_skip.hpp"
 #include "jfg/runtime/cutscene_skip_button.hpp"
@@ -143,6 +144,7 @@ struct Context {
     bool enhanced_shadows = false;
     std::uint64_t vi_tick = 0U;
     PresentationHistory presentation_history;
+    std::uint64_t previous_sight_draw=0;
     std::vector<PresentationSpriteClip> previous_sprite_clips;
     std::vector<SpriteRows> previous_sprite_rows;
     std::optional<NativeBlurPass> blur_pass;
@@ -2210,6 +2212,18 @@ void prepare_interpolation(Context& context, RT64::State& state) {
         context.presentation_history.record(meshes, context.vi_tick, scene,
             rigid_compare || visible_sprite_trace,
             context.identities ? context.identities->field_time : PresentationFieldTime{}));
+    if (scene) {
+        std::uint64_t current_draw=0;
+        for (std::size_t m=0;m<sight_draws.size();++m) {
+            if (!meshes[m].controller_sight) continue;
+            current_draw=sight_draws[m].owner->draw_serial;
+            frame->reticle={reticle::for_draw(current_draw),frame->transforms[m].matched};
+            break;
+        }
+        if (!current_draw && context.previous_sight_draw)
+            frame->reticle.strokes=reticle::released_after(context.previous_sight_draw,context.vi_tick);
+        context.previous_sight_draw=current_draw;
+    }
     if (scene && interpolation_trace_enabled() && context.identities && !context.identities->aim_sights.empty()) {
         for (unsigned m=0;m<meshes.size();++m) {
             if (!meshes[m].controller_sight) continue;
