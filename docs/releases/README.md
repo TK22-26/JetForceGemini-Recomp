@@ -6,6 +6,7 @@ bundle; these records describe results already obtained at their named revisions
 
 | Record | Scope |
 |---|---|
+| [v1.5.2 qualification and publication](qualification-1.5.2.md) | Three-region patch for aiming and menu frame pacing, regional startup checks and verified public downloads |
 | [v1.5.1 qualification](qualification-1.5.1.md) | Three-region patch preparation and scoped gameplay verification |
 | [v1.5.0 qualification](qualification-1.5.0.md) | First stable three-region Windows bundle |
 | [v1.4.0 qualification](qualification-1.4.0.md) | Owner review, source/package checks, release identities and remaining limits |
