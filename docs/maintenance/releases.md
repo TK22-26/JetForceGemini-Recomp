@@ -1,7 +1,7 @@
 # Windows release packaging and publication
 
 A release is a playable Windows x64 bundle. Players import their own exact supported ROM once;
-no first-run compilation is required. The published v1.5.1 package includes independently qualified USA, PAL and Japanese runtimes. See the [v1.5.1 publication record](../releases/qualification-1.5.1.md#published-windows-package).
+no first-run compilation is required. The published v1.5.2 package includes USA, PAL and Japanese runtimes. See the [v1.5.2 publication record](../releases/qualification-1.5.2.md#published-windows-package).
 
 ## Prepare the source and binaries
 

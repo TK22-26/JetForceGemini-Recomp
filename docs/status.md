@@ -1,10 +1,10 @@
 # Project status
 
-This page describes the repository as reviewed on 2026-11-01. Release availability is recorded in
-[release records](releases/qualification-1.5.2.md). Source changes on `develop` can be unreleased.
+The latest stable Windows release is [v1.5.2](https://github.com/TK22-26/JetForceGemini-Recomp/releases/tag/v1.5.2). The [qualification record](releases/qualification-1.5.2.md) lists regional coverage and download verification.
 
 | State | What is established |
 |---|---|
+| Published v1.5.2 | USA, PAL and Japanese Windows runtimes, aligned crosshairs above the original frame rate and corrected menu animation timing after a hitch |
 | Published v1.4.0 | Playable Windows x64 bundle; supported US ROM import; campaign, original local multiplayer, Modern controls for P1-P4, cutscene skipping, Floyd controls and recorded camera/rendering fixes |
 | Accepted locally, unreleased | The replacement standalone Audio settings window opens immediately in the owner's review. The old delay's underlying cause remains unknown. See the issue index and changelog for the exact local scope. |
 | Candidate or still open | Post-release controls additions and reporter-specific failures retain the verification status of their individual issue records. Builds and component checks are not owner acceptance. |
