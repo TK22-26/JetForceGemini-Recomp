@@ -86,7 +86,7 @@ function(jfg_video_patch_workload)
     jfg_video_replace([=[                    // Add total time the frame took to render.]=] [=[                    if (jfgSnapshot && !jfgOffscreen) {
                         const unsigned outputIndex = !overrideTarget ? UINT32_MAX : overrideModifier - 1U;
                         jfg::record_presentation_output(&curFrameCounters, outputIndex,
-                            {jfgSnapshot->tick, workload.viOriginalRate, frame, displayFrames, curFrameWeight});
+                            {jfgSnapshot->tick, workload.viOriginalRate, frame, displayFrames, curFrameWeight}, jfgSnapshot->reticle);
                     }
                     // Add total time the frame took to render.]=])
 
@@ -298,10 +298,12 @@ function(jfg_video_patch_present)
                 bool jfgPresentOverlayApplied = false;
                 auto& jfgRain = jfg::rain_overlay_renderer();
                 jfgRain.begin_image();
-                const auto jfgApplyChanges = [&](const FramebufferChange& changes, uint32_t address) {
-                    if (frameCounters.count>1U && !jfgRepeatCompleted && !present.paused && !present.debuggerFramebuffer.view &&
+                const auto jfgApplyChanges = [&](const FramebufferChange& changes, uint32_t address, bool queuedEndpoint = false) {
+                    // The next VI has already rasterized the submitted sight at this endpoint.
+                    // Re-interpolating its mask selects the older history on that framebuffer.
+                    if (!queuedEndpoint && (frameCounters.count>1U || jfgOutput.reticle.strokes) && !jfgRepeatCompleted && !present.paused && !present.debuggerFramebuffer.view &&
                         jfgRain.draw(ext.presentGraphicsWorker, ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12,
-                            *colorTarget, changes, address, jfgOutputSample.tick, jfgOutputSample.alpha, jfgRainInterval, jfgReticleInterval)) return;
+                            *colorTarget, &changes, address, jfgOutputSample.tick, jfgOutputSample.alpha, jfgRainInterval, jfgReticleInterval, jfgOutput.reticle)) return;
                     colorTarget->copyFromChanges(ext.presentGraphicsWorker, changes, 320U, 240U, 0U, ext.shaderLibrary);
                 };
                 const bool jfgScreenEdits = presentationMode == EnhancementConfiguration::Presentation::Mode::SkipBuffering &&
@@ -317,7 +319,7 @@ function(jfg_video_patch_present)
                         const auto* changes = screenFbChangePool.get(operation.writeChanges.id);
                         if (!changes || !changes->used || changes->type != FramebufferChange::Type::Color ||
                             changes->width < 320U || changes->height < 240U) continue;
-                        jfgApplyChanges(*changes, operation.writeChanges.address);
+                        jfgApplyChanges(*changes, operation.writeChanges.address, request.presentId != present.presentId);
                         applied = true;
                         jfg::trace_interpolation("cpu-present-overlay", jfgOutputSample.tick,
                             request.screenVI.fbAddress(), operation.writeChanges.address, unsigned(i),
@@ -344,6 +346,13 @@ function(jfg_video_patch_present)
                             present.screenVI.fbAddress(), jfgCpuOverlay->address, unsigned(i),
                             frameCounters.count, jfgOutputSample.alpha, jfgCpuOverlay->tick, 0U);
                     }
+                }
+                if (jfgScreenEdits && !jfgRepeatCompleted && !present.paused && !present.debuggerFramebuffer.view &&
+                    jfgOutput.reticle.strokes && (!jfgOutput.reticle.strokes->starting_brush.empty() ||
+                        (!jfgPresentOverlayApplied && !jfgCpuOverlay))) {
+                    jfgRain.draw(ext.presentGraphicsWorker, ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12,
+                        *colorTarget, nullptr, jfgOutput.reticle.strokes->address, jfgOutputSample.tick,
+                        jfgOutputSample.alpha, jfgRainInterval, jfgReticleInterval, jfgOutput.reticle);
                 }
                 // A later sparse change only covers its dirty pixels. First apply all
                 // current changes above, including a retained submit-time edit.
@@ -484,7 +493,8 @@ function(jfg_video_patch_present)
                     (frameCounters.count == jfg::kUnlimitedPresentation ?
                         (unsigned(i) - unsigned(!usingMSAA)) % jfg::kPresentationRingSize :
                         (unsigned(i) - unsigned(!usingMSAA)) * 2U + jfgTargetBank));
-            const auto jfgOutputSample = jfg::presentation_output_sample(&frameCounters, jfgSampleIndex);
+            const auto jfgOutput = jfg::rendered_presentation_output(&frameCounters, jfgSampleIndex);
+            const auto& jfgOutputSample = jfgOutput.sample;
             uint64_t jfgAppliedRequest = 0;
             bool jfgEditRefresh = false;
             jfg::current_capture_output() = jfgOutputSample;
@@ -518,6 +528,6 @@ function(jfg_video_patch_present)
     jfg_video_replace([=[            jfg::current_capture_output() = jfgOutputSample;]=] [=[            jfg::current_capture_output() = jfgOutputSample;
             if (i == 0 && presentationMode == EnhancementConfiguration::Presentation::Mode::SkipBuffering &&
                 !jfg::diagnostic_cpu_write_baseline())
-                jfgCpuOverlay = jfg::cpu_overlay_for(present.screenVI.fbAddress(), jfgOutputSample.tick);]=])
+                jfgCpuOverlay = jfg::cpu_overlay_for(present.screenVI.fbAddress(), jfgOutputSample.tick, jfgOutput.reticle.strokes.get());]=])
     set(contents "${contents}" PARENT_SCOPE)
 endfunction()

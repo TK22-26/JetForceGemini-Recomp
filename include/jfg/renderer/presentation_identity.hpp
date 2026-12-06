@@ -149,6 +149,7 @@ struct PresentationShadowIdentity {
 struct PresentationCameraFade { std::uint32_t actor=0; float opacity=0; };
 struct PresentationAimSight {
   std::uint32_t matrix=0, vertices=0, triangles=0, player=0, weapon=0, level=0;
+  std::uint64_t draw_serial=0;
   bool owns_corner(std::uint32_t vertex,std::uint32_t triangle_uv) const {
     const auto v=vertex-vertices,uv=triangle_uv-triangles;
     return v<120U && v%10U==0 && uv<64U && uv%4U==0 && uv%16U!=0;
@@ -507,13 +508,14 @@ public:
   // The target overlay calls the normal matrix builder for the four center triangles.
   // Keep the native matrix bytes so a reused display-list arena cannot own the sight.
   void aim_sight(std::span<const std::uint8_t> data,std::uint32_t matrix,std::uint32_t vertices,
-                 std::uint32_t triangles,std::uint32_t player,std::uint32_t weapon,std::uint64_t tick) {
+                 std::uint32_t triangles,std::uint32_t player,std::uint32_t weapon,std::uint64_t tick,
+                 std::uint64_t draw_serial=0) {
     const PresentationGuestView ram(data);
     level(ram.u32(layout_.level));
     if (!ram.valid(matrix,64) || (matrix&7U)) return;
     const auto address=PresentationGuestView::physical(matrix);
     auto& entry=aim_sights_[address];
-    entry.owner={address,vertices,triangles,player,weapon,level_};
+    entry.owner={address,vertices,triangles,player,weapon,level_,draw_serial};
     entry.tick=tick;
     for (unsigned i=0;i<16;++i) entry.words[i]=ram.u32(matrix+i*4U);
   }

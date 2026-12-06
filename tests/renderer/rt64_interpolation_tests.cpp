@@ -168,15 +168,20 @@ int main() {
   require(!jfg::interpolation_trace_enabled());
   int output_owner = 0, other_output_owner = 0;
   jfg::record_presentation_output(&output_owner, UINT32_MAX, {120, 30, 0, 4, 0.0f});
-  jfg::record_presentation_output(&output_owner, 3, {120, 30, 3, 4, 1.0f});
-  const auto output = jfg::presentation_output_sample(&output_owner, 3);
+  auto current_sight=std::make_shared<jfg::reticle::Frame>();
+  jfg::record_presentation_output(&output_owner, 3, {120, 30, 3, 4, 1.0f}, {current_sight,true});
+  const auto saved_output=jfg::rendered_presentation_output(&output_owner,3);
+  require(saved_output.reticle.strokes==current_sight && saved_output.reticle.matched);
+  const auto output = jfg::rendered_presentation_output(&output_owner, 3).sample;
   require(output.tick == 120 && output.source == 30 && output.frame == 3 &&
           output.count == 4 && output.alpha == 1.0f);
-  require(jfg::presentation_output_sample(&output_owner, UINT32_MAX).alpha == 0.0f);
-  require(jfg::presentation_output_sample(&other_output_owner, 3).tick == 0);
-  require(jfg::presentation_output_sample(&output_owner, 2).tick == 0);
+  require(jfg::rendered_presentation_output(&output_owner, UINT32_MAX).sample.alpha == 0.0f);
+  require(jfg::rendered_presentation_output(&other_output_owner, 3).sample.tick == 0);
+  require(jfg::rendered_presentation_output(&output_owner, 2).sample.tick == 0);
   jfg::record_presentation_output(&output_owner, 3, {122, 30, 1, 2, 1.0f});
-  require(jfg::presentation_output_sample(&output_owner, 3).tick == 122);
+  require(jfg::rendered_presentation_output(&output_owner, 3).sample.tick == 122);
+  require(!jfg::rendered_presentation_output(&output_owner,3).reticle.strokes);
+  require(saved_output.sample.tick==120 && saved_output.reticle.strokes==current_sight);
   // A normal-play output must select its CPU mask; retain the existing
   // framebuffer and two-VI lifetime checks rather than bypassing them.
   {
@@ -190,10 +195,20 @@ int main() {
       overlays.frames[0] = retained_mask;
     }
     require(jfg::cpu_overlay_for(0x110000U,
-        jfg::presentation_output_sample(&output_owner, 3).tick) == retained_mask);
+        jfg::rendered_presentation_output(&output_owner, 3).sample.tick) == retained_mask);
     require(!jfg::cpu_overlay_for(0x135700U, 122));
     require(!jfg::cpu_overlay_for(0x110000U, 119));
     require(!jfg::cpu_overlay_for(0x110000U, 123));
+    jfg::reticle::Frame sight_frame;
+    sight_frame.tick=120;
+    sight_frame.address=0x110000U;
+    require(jfg::cpu_overlay_for(0x110000U,127,&sight_frame)==retained_mask);
+    require(!jfg::cpu_overlay_for(0x110000U,119,&sight_frame));
+    sight_frame.address=0x135700U;
+    require(!jfg::cpu_overlay_for(0x110000U,127,&sight_frame));
+    sight_frame.address=0x110000U;
+    sight_frame.tick=121;
+    require(!jfg::cpu_overlay_for(0x110000U,127,&sight_frame));
     jfg::release_cpu_overlays();
     require(!jfg::cpu_overlay_for(0x110000U, 122));
   }

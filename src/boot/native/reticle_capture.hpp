@@ -14,6 +14,7 @@ class ReticleCapture {
     const recomp_context* ctx_=nullptr;
     ReticleCapture* parent_=nullptr;
     unsigned target_=0,player_=0,weapon_=0,ordinal_=0,bank_=0,count_=0;
+    std::uint64_t draw_serial_=0;
     unsigned line_index_=0,offset_=0,add_=0,sight_matrix_=0;
     unsigned sight_list_pointer_=0,sight_list_start_=0;
     std::uint16_t before_=0;
@@ -38,7 +39,7 @@ class ReticleCapture {
         }
         if (vertices && triangles)
             state_->presentation_identities.aim_sight({state_->rdram,kRdramSize},
-                sight_matrix_,vertices,triangles,player_,weapon_,state_->vi_retraces);
+                sight_matrix_,vertices,triangles,player_,weapon_,state_->vi_retraces,draw_serial_);
     }
     static bool calls(NativeGameMemory& ram,unsigned pc,unsigned address) {
         const auto ins=ram.u32(pc);
@@ -61,6 +62,7 @@ public:
             if (ch>=3 || !ram.valid(game,0x538)) return;
             weapon_=ram.u8(game+jfg::game::records::character_array_offset+
                 ch*jfg::game::records::character_stride+0x70U);
+            draw_serial_=++state.reticle_draw_serial;
             parent_=draw_scope();draw_scope()=this;
         } else if (target==game_code("game.camPushModelMtx")) {
             parent_=draw_scope();
@@ -76,6 +78,7 @@ public:
         } else if (target==game_code("game.fxDrawLine")) {
             auto* draw=draw_scope();
             if (!draw) return;
+            draw_serial_=draw->draw_serial_;
             bank_=ram.u32(game_data("diagnostic.dialogueMode"));
             if (bank_>1 || !ram.valid(std::uint32_t(ctx.r29),0x14)) return;
             count_=ram.u32(game_data("diagnostic.dialogueState")+4*bank_);
@@ -85,6 +88,7 @@ public:
         } else if (target==output) {
             bank_=ram.u32(game_data("diagnostic.dialogueMode"))^1U;
             if (bank_>1) return;
+            const auto output_serial=state.reticle_output_serial++;
             queued_.swap(state.reticle_queues[bank_]);
             const auto address=game_view(ram).u32(game_data_ref("globals.currentScreen"));
             if (!ram.valid(address,jfg::rain::screen_pixels*2U)) return;
@@ -93,15 +97,36 @@ public:
             frame_->level=game_view(ram).u32(game_data_ref("globals.currentLevel"));
             if (calls(ram,output+0x3A8,rg) && calls(ram,output+0x498,rgb)) {
                 const auto& submitted=state.reticle_queues[bank_^1U];
+                if (submitted.empty() && !queued_.empty()) {
+                    const auto last_draw=queued_.front().draw_serial;
+                    if (std::all_of(queued_.begin(),queued_.end(),[&](const auto& q) {
+                            return q.draw_serial==last_draw && q.output_serial+1==output_serial;
+                        })) frame_->released_draw=last_draw;
+                }
+                // On acquisition the line queue has no earlier bank to paint.
+                // Use the actual clipped entries submitted with this first GPU sight.
+                if (queued_.empty() && !submitted.empty()) {
+                    for (const auto& q:submitted) {
+                        const auto brush=jfg::reticle::submitted_axis_stroke(q.line);
+                        if (q.output_serial!=output_serial || q.draw_serial!=submitted.front().draw_serial || !brush) {
+                            frame_->starting_brush.clear();
+                            break;
+                        }
+                        frame_->starting_brush.push_back(*brush);
+                    }
+                    if (!frame_->starting_brush.empty()) frame_->starting_draw=submitted.front().draw_serial;
+                }
                 for (auto& q:queued_) {
                     auto& line=q.line;
                     const auto next=std::find_if(submitted.begin(),submitted.end(),[&](const auto& v) {
-                        return !(line.key!=v.line.key) && q.tick<v.tick && v.tick<=frame_->tick &&
-                               frame_->tick-v.tick<=6 && v.tick-q.tick<=6;
+                        return !(line.key!=v.line.key) && q.output_serial+1==output_serial &&
+                               v.output_serial==output_serial;
                     });
                     if (next!=submitted.end() && line.x1-line.x0==next->line.x1-next->line.x0 &&
-                        line.y1-line.y0==next->line.y1-next->line.y0)
+                        line.y1-line.y0==next->line.y1-next->line.y0) {
                         line.submitted_origin={{next->line.x0,next->line.y0}};
+                        line.submitted_draw=next->draw_serial;
+                    }
                     frame_->lines.push_back(std::move(line));
                 }
             }
@@ -144,7 +169,7 @@ public:
             const auto packed=ram.u32(entry+4);
             jfg::reticle::Line line{key_,std::int16_t(ram.u16(entry)),int(packed>>20),
                 std::int16_t(ram.u16(entry+2)),int((packed>>8)&0xfff)};
-            q.push_back({entry,state_->vi_retraces,std::move(line)});
+            q.push_back({entry,state_->reticle_output_serial,draw_serial_,std::move(line)});
         } else if (target_==output) {
             output_scope()=parent_;
             if (state_->gameplay_trace && !frame_->lines.empty()) {

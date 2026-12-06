@@ -1,7 +1,7 @@
 # Project status
 
 This page describes the repository as reviewed on 2026-11-01. Release availability is recorded in
-[version qualification](releases/qualification-1.4.0.md); source changes on `develop` are not automatically released.
+[release records](releases/qualification-1.5.2.md). Source changes on `develop` can be unreleased.
 
 | State | What is established |
 |---|---|

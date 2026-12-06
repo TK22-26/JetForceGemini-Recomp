@@ -261,7 +261,7 @@ static bool mmio_complete_pending() {
             g_mmio_trace->vi_clock.first_visible_line_in_field().value_or(UINT64_MAX);
         g_mmio_trace->visible_field_sampled = false;
       }
-      g_mmio_trace->vi_next=g_mmio_trace->vi_clock.deadline().value_or(UINT64_MAX);
+      g_mmio_trace->schedule_vi_interrupt();
       g_mmio_trace->mi_pending=(g_mmio_trace->mi_pending&~8U) |
           (g_mmio_trace->vi_clock.interrupt()?8U:0U);
     }

@@ -146,7 +146,13 @@ struct PresentationSpriteClip {
         return previous_bottom + static_cast<int>(std::lround(float(bottom - previous_bottom) * alpha));
     }
 };
+namespace reticle { struct Frame; }
+struct PresentationReticle {
+    std::shared_ptr<const reticle::Frame> strokes{};
+    bool matched=false;
+};
 struct PresentationHistoryFrame {
+    PresentationReticle reticle{};
     std::vector<PresentationSpriteClip> sprite_clips;
     std::shared_ptr<const EnhancedShadowFrame> enhanced_shadows;
     std::vector<PresentationTransform> transforms;
