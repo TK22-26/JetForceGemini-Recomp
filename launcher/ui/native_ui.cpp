@@ -452,7 +452,7 @@ struct Ui : Rml::EventListener {
   double updateDeadline = 0, updatePoll = 0;
   std::string updateState, updateTag, updateMessage, availableUpdate;
   void beginUpdateCheck() {
-    if (controllerWindow || updatePending) return;
+    if (controllerWindow || updatePending || jfg::frontend::managed_by_recomplauncher()) return;
     if (updatePreview) {
       // Explicit, process-local UI preview. Never writes an update result or
       // changes installed-version metadata, and never requests a download.
@@ -856,7 +856,12 @@ struct Ui : Rml::EventListener {
         loadAudio();
         menu = button("audio", "Audio settings...") + button("mute", muted ? "Unmute" : "Mute", false, "Ctrl+M");
       } else if (menuName == "help") {
-        menu = button("guide", "Setup guide") + button("support", "Support report...") + button("check-updates", availableUpdate.empty() ? "Check for updates..." : "Check for updates... (available)") + "<div class=\"separator\"/>" + button("help", "About Jet Force Gemini...");
+        menu = button("guide", "Setup guide") + button("support", "Support report...");
+        if (jfg::frontend::managed_by_recomplauncher())
+          menu += button("check-updates", "Updates via RecompLauncher", true);
+        else
+          menu += button("check-updates", availableUpdate.empty() ? "Check for updates..." : "Check for updates... (available)");
+        menu += "<div class=\"separator\"/>" + button("help", "About Jet Force Gemini...");
       } else if (menuName == "tools") {
         menu = button("map", "Live map") +
                button("inventory", "Live inventory");

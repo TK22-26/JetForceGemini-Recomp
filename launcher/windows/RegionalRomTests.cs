@@ -74,6 +74,26 @@ namespace JfgLauncher
             Check(Array.Find(scanned,e=>e.Revision.Code=="us").State=="invalid","corrupt file prevents library reporting");
             Check(File.ReadAllBytes(ImportedRom.FileName(library,us))[0]==1,"library scan modified an import");
             Reject(delegate{RomLibrary.Region("europe");},"unknown region accepted");
+            // Run the shipping helper so a rejected input must fail the same
+            // init that the native frontend waits for before auto-playing.
+            string pick = Path.Combine(directory, "bad pick.n64");
+            File.WriteAllBytes(pick, original);
+            string prior = Path.Combine(library, "frontend-region.txt");
+            File.WriteAllText(prior, "pal");
+            var start = new System.Diagnostics.ProcessStartInfo {
+                FileName = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "JFG-Setup.exe"),
+                Arguments = "--frontend-worker init " + LocalSetup.Quote(library) + " 0 --rom " + LocalSetup.Quote(pick),
+                UseShellExecute = false, CreateNoWindow = true
+            };
+            start.EnvironmentVariables["JFG_DATA_ROOT"] = directory;
+            using (var child = System.Diagnostics.Process.Start(start))
+            {
+                if (!child.WaitForExit(15000)) { child.Kill(); throw new Exception("ROM init timed out"); }
+                Check(child.ExitCode == 1, "bad ROM allowed quick play");
+            }
+            Check(File.ReadAllText(Path.Combine(library, "frontend-status.txt")).Contains("Unsupported ROM size"),
+                  "explicit input did not reach the ROM verifier");
+            Check(File.ReadAllText(prior) == "pal", "failed quick play changed the selected region");
             return checks;
         }
     }

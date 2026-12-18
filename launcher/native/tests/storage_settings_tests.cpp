@@ -10,6 +10,20 @@ int main(){
  auto check=[&](bool ok,const char* why){if(!ok)throw std::runtime_error(why);++count;};
  try {
   fs::create_directories(base/L"game");const auto exe=base/L"game"/L"JFG-Launcher.exe";
+  const auto managed=base/L"RecompLauncher library"/L"recompdata";
+  SetEnvironmentVariableW(L"RECOMPLAUNCHER",nullptr);
+  SetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA",managed.c_str());
+  check(jfg::frontend::recomplauncher_root().empty(),"standalone profile ignores stale data path");
+  SetEnvironmentVariableW(L"RECOMPLAUNCHER",L"1");
+  check(jfg::frontend::default_profile(jfg::frontend::recomplauncher_root())==managed/L"profiles"/L"default",
+        "managed data path matches the portable save and settings manifest");
+  SetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA",L"relative");
+  bool invalidRoot=false;
+  try{(void)jfg::frontend::recomplauncher_root();}catch(const std::runtime_error&){invalidRoot=true;}
+  check(invalidRoot,"relative managed root rejected");
+  SetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA",nullptr);
+  check(jfg::frontend::recomplauncher_root().empty(),"old installation without manifest");
+  SetEnvironmentVariableW(L"RECOMPLAUNCHER",nullptr);
   const auto source=base/L"original";
   fs::create_directories(source/L"roms");fs::create_directories(source/L"performance");
   std::ofstream(source/L"jfg.flash")<<"existing-save";

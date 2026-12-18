@@ -41,6 +41,9 @@ implied by this index. [Comment punctuation](github-comment-punctuation.md) and
 
 ## Active and historical issue index
 
+[RecompLauncher support (#71)](recomplauncher.md) passed packaging, direct PAL
+launch and local backup checks. App verification and release are pending.
+
 [1.5.0 CI compile portability](release15-ci-portability.md) records the GCC catalog and DMA-test build blockers, focused corrections and pending full-CI qualification.
 
 The historical rows below index existing evidence; they do not claim a new retest.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add RecompLauncher Easy Setup, video settings and save backups to the Windows ZIP. RecompLauncher uses its own profile in `recompdata`. Existing standalone saves stay in their current folder.
+
 ## 1.5.2
 
 - Keep the center crosshair and its outline together between game updates, including rapid aim movements.

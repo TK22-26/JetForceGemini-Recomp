@@ -139,6 +139,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     demand(bannerBottom<element("status")->GetAbsoluteOffset(Rml::BoxArea::Border).y,"imported-ROM banner fits above footer at 150 percent DPI");
     ui.updatePreview=false;ui.beginUpdateCheck();result("current\nv1.2.0\nNo newer stable release is available.\n");
     demand(!element("update-notice")->IsVisible(true),"normal result removes forced state when preview disabled");
+    SetEnvironmentVariableW(L"RECOMPLAUNCHER",L"1");
+    const int previousRequests=requests;
+    ui.beginUpdateCheck();ui.modal("menu-help");settle();
+    demand(requests==previousRequests && !ui.updatePending,"managed install skips update checks");
+    demand(element("action-check-updates")->HasAttribute("disabled"),"managed update action disabled");
+    SetEnvironmentVariableW(L"RECOMPLAUNCHER",nullptr);
     std::ofstream(home/"result.json")<<"{\"passed\":true,\"checks\":"<<checks<<",\"background_requests\":"<<requests<<"}";
     FrontendUiShutdown();ready=false;DestroyWindow(window);return 0;
   } catch(const std::exception& error) {

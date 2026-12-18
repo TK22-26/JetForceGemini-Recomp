@@ -315,13 +315,19 @@ internal static class FrontendBridge
             File.Delete(Path.Combine(root,"frontend-region-request.txt"));
             return 0;
         }
-        if (action == "import-rom")
+        if (action == "init" && !File.Exists(ControllerProfile.FileName(root)))
+            new ControllerProfile().Save(root);
+        // The explicit input wins over a remembered selection. A failed import
+        // returns a failed init so quick play cannot launch a previous region.
+        bool launchImport = action == "init" && args.Length == 6 && args[4] == "--rom";
+        if (action == "import-rom" || launchImport)
         {
             State("Importing your ROM...");
-            string imported=await Task.Run(delegate {return ImportedRom.Import(root,Read("frontend-rom-source.txt"));});
+            string source = launchImport ? args[5] : Read("frontend-rom-source.txt");
+            string imported=await Task.Run(delegate {return ImportedRom.Import(root,source);});
             var importedRevision=RegionalRom.Identify(imported);
             await Task.Run(delegate {SelectRom(importedRevision.Code);});
-            File.Delete(Path.Combine(root,"frontend-rom-source.txt"));
+            if (!launchImport) File.Delete(Path.Combine(root,"frontend-rom-source.txt"));
             return 0;
         }
         if (action == "init")
@@ -342,7 +348,6 @@ internal static class FrontendBridge
                 else code="us";
             }
             if(args.Length==6)code=RomLibrary.Region(args[5]).Code;
-            if(!File.Exists(ControllerProfile.FileName(root)))new ControllerProfile().Save(root);
             await Task.Run(delegate {SelectRom(code);});
             return 0;
         }
@@ -487,9 +492,10 @@ internal static class FrontendBridge
         try
         {
             if(args.Length>4 && args[1]!="play") {
-                if(args[1]!="init" || args.Length!=6 || args[4]!="--region")
+                if (args[1] != "init" || args.Length != 6 || (args[4] != "--region" && args[4] != "--rom"))
                     throw new InvalidDataException("Unexpected frontend options.");
-                RomLibrary.Region(args[5]);
+                if (args[4] == "--region") RomLibrary.Region(args[5]);
+                else LocalSetup.FullPath(args[5]);
             }
             root = LocalSetup.FullPath(args[2]);
             Directory.CreateDirectory(root);

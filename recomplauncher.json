@@ -1,0 +1,111 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "TK22-26/JetForceGemini-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Jet Force Gemini or Star Twins ROM (.z64, .n64, .v64)",
+      "help": "Choose an unmodified Nintendo 64 cartridge dump. The game verifies the full ROM before play.",
+      "formats": [{ "type": "file", "extensions": ["z64", "n64", "v64"] }],
+      "check": { "ids": ["NJFE", "NJFP", "NJFJ"] }
+    }
+  ],
+  "start": {
+    "program": ["JFG-Launcher.exe"],
+    "args": ["--play", "--rom", "{input:game}"]
+  },
+  "config": [
+    {
+      "format": "ini",
+      "file": [{ "path": "{data}/profiles/default/video.ini" }],
+      "ensure": { "version": "1", "mode": "original", "fps": "60", "vsync": "1" }
+    }
+  ],
+  "settings": [
+    {
+      "id": "mode",
+      "label": "Frame rate",
+      "group": "Video",
+      "choices": [
+        { "label": "Original", "set": { "mode": "original" } },
+        { "label": "Custom", "set": { "mode": "custom" } },
+        { "label": "Unlimited", "set": { "mode": "unlimited" } }
+      ],
+      "defaults": { "mode": "original" }
+    },
+    {
+      "id": "fps",
+      "label": "Custom FPS limit",
+      "group": "Video",
+      "when": { "mode": "custom" },
+      "slider": { "key": "fps", "min": 60, "max": 1000, "step": 1, "format": "%d" },
+      "defaults": { "fps": "60" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Video",
+      "choices": [
+        { "label": "On", "set": { "vsync": "1" } },
+        { "label": "Off", "set": { "vsync": "0" } }
+      ],
+      "defaults": { "vsync": "1" }
+    },
+    {
+      "id": "blur",
+      "label": "Motion blur",
+      "group": "Video",
+      "choices": [
+        { "label": "Reduced", "set": { "blur": "reduced" } },
+        { "label": "Original", "set": { "blur": "original" } },
+        { "label": "Off", "set": { "blur": "off" } }
+      ],
+      "defaults": { "blur": "reduced" }
+    },
+    {
+      "id": "graphics_api",
+      "label": "Graphics API",
+      "group": "Video",
+      "choices": [
+        { "label": "Automatic", "set": { "graphics_api": "auto" } },
+        { "label": "Direct3D 12", "set": { "graphics_api": "d3d12" } },
+        { "label": "Vulkan", "set": { "graphics_api": "vulkan" } }
+      ],
+      "defaults": { "graphics_api": "auto" }
+    },
+    {
+      "id": "weapon_shortcuts",
+      "label": "Show controller weapon shortcuts",
+      "group": "Video",
+      "choices": [
+        { "label": "On", "set": { "weapon_shortcuts": "1" } },
+        { "label": "Off", "set": { "weapon_shortcuts": "0" } }
+      ],
+      "defaults": { "weapon_shortcuts": "1" }
+    }
+  ],
+  "saves": [
+    "{data}/profiles/default/jfg.flash",
+    "{data}/profiles/default/controller-1.pak",
+    "{data}/profiles/default/rom-revision.txt",
+    "{data}/profiles/navigation-mod/jfg.flash",
+    "{data}/profiles/navigation-mod/controller-1.pak",
+    "{data}/profiles/navigation-mod/rom-revision.txt",
+    "{data}/profiles/navigation-mod/initialized.txt",
+    "{data}/profiles/default/revisions/jfg-pal-r0/jfg.flash",
+    "{data}/profiles/default/revisions/jfg-pal-r0/controller-1.pak",
+    "{data}/profiles/default/revisions/jfg-pal-r0/rom-revision.txt",
+    "{data}/profiles/default/revisions/jfg-pal-r0/navigation-mod/jfg.flash",
+    "{data}/profiles/default/revisions/jfg-pal-r0/navigation-mod/controller-1.pak",
+    "{data}/profiles/default/revisions/jfg-pal-r0/navigation-mod/rom-revision.txt",
+    "{data}/profiles/default/revisions/jfg-pal-r0/navigation-mod/initialized.txt",
+    "{data}/profiles/default/revisions/star-twins-jp-r0/jfg.flash",
+    "{data}/profiles/default/revisions/star-twins-jp-r0/controller-1.pak",
+    "{data}/profiles/default/revisions/star-twins-jp-r0/rom-revision.txt",
+    "{data}/profiles/default/revisions/star-twins-jp-r0/navigation-mod/jfg.flash",
+    "{data}/profiles/default/revisions/star-twins-jp-r0/navigation-mod/controller-1.pak",
+    "{data}/profiles/default/revisions/star-twins-jp-r0/navigation-mod/rom-revision.txt",
+    "{data}/profiles/default/revisions/star-twins-jp-r0/navigation-mod/initialized.txt"
+  ]
+}

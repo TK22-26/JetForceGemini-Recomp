@@ -34,6 +34,13 @@ no first-run compilation is required. The published v1.5.2 package includes USA,
    separate runtime source identity per revision. Missing, duplicated or mismatched revisions
    reject packaging and verification; the selected ROM cannot fall back to another runtime.
 
+   Include the [RecompLauncher manifest](../../recomplauncher.json) beside
+   `JFG-Launcher.exe`. The packager filters its cartridge IDs to the included runtimes.
+   Keep save entries in the same order across regional builds and updates because
+   RecompLauncher restores backups by position. Verification checks the packaged
+   profile against the tagged source even if the ZIP inventory was regenerated.
+   See [integration checks](../development/issues/recomplauncher.md).
+
    The historical `package_beta.py` name also accepts stable versions. Its allowlist includes
    the compiled game, host runtime libraries, guides and required notices. It excludes ROMs,
    extracted game assets, generated source, personal saves, recordings and debug symbols.

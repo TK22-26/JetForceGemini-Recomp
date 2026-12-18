@@ -17,6 +17,27 @@ GAME_FILES = ('jfg-native-boot.exe', 'SDL2.dll', 'dxcompiler.dll', 'dxil.dll', '
 VC_RUNTIME_FILES = ('concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vccorlib140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll')
 RUNTIME_FILES = GAME_FILES + VC_RUNTIME_FILES
 
+RECOMPLAUNCHER = 'recomplauncher.json'
+
+def recomplauncher_bytes(revisions) -> bytes:
+    """Limit Easy Setup to the packaged regions. Backup positions must stay stable."""
+    from scripts.regional.json_contract import loads
+    from scripts.rom_profiles import PROFILES_BY_ID
+
+    path = ROOT / RECOMPLAUNCHER
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+        raise ValueError('Invalid RecompLauncher manifest input')
+    raw = path.read_text(encoding='utf-8').encode('utf-8')
+    manifest = loads(raw)
+    check = manifest['inputs'][0]['check']
+    codes = {key: 'NJF' + chr(profile.country) for key, profile in PROFILES_BY_ID.items()}
+    if check['ids'] != list(codes.values()):
+        raise ValueError('RecompLauncher cartridge IDs differ from the ROM catalog')
+    if set(revisions) == set(codes):
+        return raw
+    check['ids'] = [code for key, code in codes.items() if key in revisions]
+    return (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
+
 def runtime_inputs(runtime: Path, vc_runtime: Path | None = None) -> dict[str, Path]:
     crt = vc_runtime if vc_runtime is not None else runtime
     return {name: (crt if name in VC_RUNTIME_FILES else runtime)/name for name in RUNTIME_FILES}
@@ -93,7 +114,9 @@ def package(launcher: Path, runtime, output: Path, version: str, vc_runtime: Pat
     # Fixed names only; never recurse into build, profile or ROM directories.
     for name,path in files.items():
         if not path.is_file() or path.is_symlink():raise ValueError('Missing package input: '+name)
+    launcher_profile = recomplauncher_bytes(manifests)
     output.mkdir(parents=True)
+    (output / RECOMPLAUNCHER).write_bytes(launcher_profile)
     for name,path in files.items():
         destination=output/name;destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(path,destination)
     revisions=[]

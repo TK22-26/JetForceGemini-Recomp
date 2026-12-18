@@ -11,6 +11,22 @@ inline constexpr ULONG_PTR kOriginalBugFixesApply = 0x4a464742U;
 inline constexpr UINT_PTR kOriginalBugFixesOff = 8U;
 inline constexpr ULONG_PTR kStorageApply = 0x4a464753U;
 struct StorageRequest { wchar_t directory[32768]{}; };
+inline bool managed_by_recomplauncher() {
+  wchar_t flag[2]{};
+  return GetEnvironmentVariableW(L"RECOMPLAUNCHER", flag, 2) == 1 && flag[0] == L'1';
+}
+inline std::filesystem::path recomplauncher_root() {
+  if (!managed_by_recomplauncher()) return {};
+  std::wstring buffer(32768, L'\0');
+  const auto count = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", buffer.data(), 32768);
+  if (!count) return {}; // Older installations without a manifest still use normal storage.
+  if (count >= buffer.size()) throw std::runtime_error("RecompLauncher data path is too long.");
+  buffer.resize(count);
+  const std::filesystem::path root(buffer);
+  if (!root.is_absolute() || buffer.starts_with(L"\\\\"))
+    throw std::runtime_error("RecompLauncher requires an absolute local data path.");
+  return root.lexically_normal();
+}
 inline std::filesystem::path portable_root(const std::filesystem::path& launcher) {
   return launcher.parent_path() / L"userdata";
 }

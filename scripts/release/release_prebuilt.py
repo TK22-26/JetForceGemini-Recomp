@@ -11,7 +11,7 @@ if __package__ in (None, ""):
 
 import argparse, hashlib, json, os, subprocess, zipfile
 from pathlib import Path
-from scripts.package_beta import RUNTIME_FILES
+from scripts.package_beta import RECOMPLAUNCHER, RUNTIME_FILES, recomplauncher_bytes
 from scripts import program_bundle
 from scripts.rom_profiles import PROFILES_BY_ID
 from scripts.release.release_metadata import release_metadata
@@ -46,7 +46,7 @@ def verify_bundle(output: Path, metadata: dict) -> list[Path]:
         if not isinstance(entries, list) or not 1 <= len(entries) <= len(PROFILES_BY_ID):
             raise ValueError('Invalid regional runtime inventory')
         revisions = set()
-        required = {'JFG-Launcher.exe', 'jfg-package.json', 'LICENSE',
+        required = {'JFG-Launcher.exe', 'jfg-package.json', RECOMPLAUNCHER, 'LICENSE',
                     'RUNTIME-NOTICES.md', 'THIRD-PARTY.txt', 'START HERE.txt',
                     'CHANGELOG.md', 'dependencies.lock.json'}
         for entry in entries:
@@ -62,6 +62,9 @@ def verify_bundle(output: Path, metadata: dict) -> list[Path]:
             required.update(prefix + name for name in (*RUNTIME_FILES, program_bundle.MANIFEST_NAME, 'jfg-native-boot.exe.support'))
         if not required <= set(names):
             raise ValueError('Bundle is missing the playable runtime or release documentation')
+        # A self-consistent inventory is insufficient for a file controlling launch arguments.
+        if z.getinfo(RECOMPLAUNCHER).file_size > 65536 or z.read(RECOMPLAUNCHER) != recomplauncher_bytes(revisions):
+            raise ValueError('RecompLauncher manifest differs from the release source')
         if not isinstance(inventory.get('runtime_sources'), dict) or set(inventory['runtime_sources']) != revisions:
             raise ValueError('Runtime source inventory mismatch')
         for name in names:

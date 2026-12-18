@@ -34,6 +34,26 @@ class BetaPackageTests(unittest.TestCase):
             self.assertEqual([v['revision_id'] for v in manifest['runtimes']],['jfg-us-r0'])
             bundled=json.loads(z.read('runtimes/jfg-us-r0/jfg-program.json'))
             self.assertEqual({e['name'] for e in bundled['files']},set(beta.RUNTIME_FILES))
+    def test_recomplauncher_saves_include_regional_identity_without_roms_or_reports(self):
+        with zipfile.ZipFile(self.package()) as z:
+            profile = json.loads(z.read('recomplauncher.json'))
+        expected = []
+        profiles = '{data}/profiles/'
+        for region in ('default', 'default/revisions/jfg-pal-r0', 'default/revisions/star-twins-jp-r0'):
+            navigation = 'navigation-mod' if region == 'default' else region + '/navigation-mod'
+            for folder in (region, navigation):
+                for name in ('jfg.flash', 'controller-1.pak', 'rom-revision.txt'):
+                    expected.append(profiles + folder + '/' + name)
+            expected.append(profiles + navigation + '/initialized.txt')
+        # Restores match backup entries by position, including in single-region packages.
+        self.assertEqual(profile['saves'], expected)
+        video, = profile['config']
+        self.assertEqual(video, {'format': 'ini', 'file': [{'path': profiles + 'default/video.ini'}],
+                                 'ensure': {'version': '1', 'mode': 'original', 'fps': '60', 'vsync': '1'}})
+        defaults = {key: value for setting in profile['settings'] for key, value in setting['defaults'].items()}
+        self.assertEqual(defaults, {'mode': 'original', 'fps': '60', 'vsync': '1', 'blur': 'reduced',
+                                    'graphics_api': 'auto', 'weapon_shortcuts': '1'})
+
     def test_capture_helper_missing_or_wrong_identity_rejected(self):
         helper=self.runtime/'jfg-support-capture.exe'
         original=helper.read_bytes();helper.unlink()

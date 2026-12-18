@@ -58,7 +58,7 @@ struct App {
   HBRUSH background = CreateSolidBrush(RGB(18, 27, 40));
   fs::path profile, helper, dataRoot, localRoot, executable;
   bool portable = false, customProfile = false, restartStorage = false, settingsDialogOpen = false;
-  std::wstring inputReplay, progressOutput, diagnosticsDirectory, cutsceneReviewRequest, initialRegion;
+  std::wstring inputReplay, progressOutput, diagnosticsDirectory, cutsceneReviewRequest, initialRegion, initialRom;
   bool weatherDiagnostics = false;
   bool quickPlay = false, previewUpdate = false;
   Process session, dialog, about;
@@ -174,6 +174,8 @@ bool launch(Process &process, const wchar_t *action, HWND owner) {
       std::to_wstring(reinterpret_cast<std::uintptr_t>(owner));
   if(std::wstring(action)==L"init" && !app.initialRegion.empty())
     command+=L" --region "+quote(app.initialRegion);
+  if (std::wstring(action) == L"init" && !app.initialRom.empty())
+    command += L" --rom " + quote(app.initialRom);
   if (std::wstring(action) == L"play") {
     if (!app.inputReplay.empty())
       command += L" --input-replay " + quote(app.inputReplay);
@@ -958,6 +960,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam,
       DWORD exitCode = 1;
       GetExitCodeProcess(app.session.handle, &exitCode);
       const bool startAfterInit = app.initializing && app.quickPlay && exitCode == 0;
+      // Release the tracked process after the game has flushed and the helper has exited.
+      if (app.playing && exitCode == 0 && !app.initialRom.empty() && jfg::frontend::managed_by_recomplauncher())
+        app.closing = true;
       app.quickPlay = false;
       app.session.release();
       app.latestVideoRequest = 0;
@@ -1247,6 +1252,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const std::wstring option = argv[i];
     if (option == L"--play" && !app.quickPlay)
       app.quickPlay = true;
+    else if (option == L"--rom" && i + 1 < argc && app.initialRom.empty()) {
+      std::error_code error;
+      const fs::path path(argv[++i]);
+      if (!path.empty()) app.initialRom = fs::absolute(path, error).wstring();
+      if (error || app.initialRom.empty()) validArguments = false;
+    }
     else if(option==L"--region" && i+1<argc && app.initialRegion.empty()) {
       app.initialRegion=argv[++i];
       for(auto& c:app.initialRegion)if(c>=L'A' && c<=L'Z')c=static_cast<wchar_t>(c-L'A'+L'a');
@@ -1277,19 +1288,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
       validArguments = false;
   }
   LocalFree(argv);
-  if (!validArguments || (!app.quickPlay && (!app.inputReplay.empty() || !app.progressOutput.empty())) ||
+  if (!validArguments || (!app.initialRom.empty() && (!app.quickPlay || !app.initialRegion.empty())) ||
+      (!app.quickPlay && (!app.inputReplay.empty() || !app.progressOutput.empty())) ||
       (!app.cutsceneReviewRequest.empty() && (app.diagnosticsDirectory.empty() || !app.inputReplay.empty()))) {
     MessageBoxW(nullptr,
-                L"Use JFG-Launcher.exe [--play] [--region usa|pal|jp] [--profile <folder>] [--portable] [--diagnostics <folder>] [--preview-update]. "
+                L"Use JFG-Launcher.exe [--play [--rom <file>]] [--region usa|pal|jp] [--profile <folder>] [--portable] [--diagnostics <folder>] [--preview-update]. "
                 L"Diagnostic --input-replay <file> and --progress-output <file> require --play.",
                 L"Jet Force Gemini", MB_OK | MB_ICONERROR);
     return 2;
   }
   try {
-    app.dataRoot = app.portable ? jfg::frontend::portable_root(app.executable)
-        : jfg::frontend::configured_storage_root(app.executable,app.localRoot);
+    app.dataRoot = jfg::frontend::recomplauncher_root();
+    const bool managedStorage = !app.dataRoot.empty();
+    if (!managedStorage) {
+      app.dataRoot = app.portable ? jfg::frontend::portable_root(app.executable)
+          : jfg::frontend::configured_storage_root(app.executable,app.localRoot);
+    } else if (app.customProfile || app.portable) {
+      throw std::runtime_error("RecompLauncher owns the storage location.");
+    }
     app.portable = app.dataRoot == jfg::frontend::portable_root(app.executable);
     if (!app.customProfile) app.profile = jfg::frontend::default_profile(app.dataRoot);
+    // Keep the active profile aligned with the manifest's config and backup paths.
+    if (managedStorage) app.customProfile = true;
     if (!SetEnvironmentVariableW(L"JFG_DATA_ROOT", app.dataRoot.c_str())) return 1;
   } catch (const std::exception&) {
     MessageBoxW(nullptr, L"Cannot read the data folder setting.", L"Jet Force Gemini", MB_OK|MB_ICONERROR);

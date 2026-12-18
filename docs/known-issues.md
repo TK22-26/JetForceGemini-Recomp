@@ -6,6 +6,11 @@ Use the [issue index](development/issues/README.md) for full reproduction, attem
 
 ## Open problems and verification still needed
 
+[RecompLauncher (#71)](development/issues/recomplauncher.md) passed a direct
+PAL launch and local file restore. In-app setup and cloud restore still need
+verification. Managed profiles are separate from standalone saves. The v1.5.2
+download predates this integration.
+
 | Problem | Current evidence and limit |
 |---|---|
 | [Main-menu character stutter](development/issues/controller-connection-stutter.md) | Released in v1.5.2. The USA preview recovers after one hitch in Direct3D 12 and Vulkan. The black transition also occurs in the original game. |

@@ -45,6 +45,38 @@ class PrebuiltReleaseTests(unittest.TestCase):
     def test_complete_playable_bundle(self):
         self.assertEqual(len(release.verify_bundle(self.root, self.metadata)), 3)
 
+    def test_recomplauncher_uses_the_packaged_launcher_and_only_available_cartridges(self):
+        with zipfile.ZipFile(self.archive) as z:
+            data = z.read('recomplauncher.json')
+        self.assertEqual(self.inventory['members']['recomplauncher.json'], hashlib.sha256(data).hexdigest())
+        profile = json.loads(data)
+        self.assertEqual(profile['format'], 1)
+        self.assertEqual(profile['repo'], 'TK22-26/JetForceGemini-Recomp')
+        self.assertEqual(profile['start'], {'program': ['JFG-Launcher.exe'],
+                                             'args': ['--play', '--rom', '{input:game}']})
+        game, = profile['inputs']
+        self.assertEqual(game['id'], 'game')
+        self.assertEqual(game['formats'], [{'type': 'file', 'extensions': ['z64', 'n64', 'v64']}])
+        self.assertEqual(game['check']['ids'], ['NJFE'])
+        for revision, cartridge in [('jfg-pal-r0', 'NJFP'), ('star-twins-jp-r0', 'NJFJ')]:
+            single = json.loads(package.recomplauncher_bytes([revision]))
+            self.assertEqual(single['inputs'][0]['check']['ids'], [cartridge])
+            self.assertEqual(single['saves'], profile['saves'])
+
+    def test_recomplauncher_missing_from_rehashed_archive(self):
+        self.rewrite(lambda files: files.pop('recomplauncher.json'))
+        with self.assertRaisesRegex(ValueError, 'missing'):
+            release.verify_bundle(self.root, self.metadata)
+
+    def test_recomplauncher_tampered_even_with_updated_inventory(self):
+        def redirect(files):
+            profile = json.loads(files['recomplauncher.json'])
+            profile['start']['program'] = ['runtimes/jfg-us-r0/jfg-native-boot.exe']
+            files['recomplauncher.json'] = json.dumps(profile).encode()
+        self.rewrite(redirect)
+        with self.assertRaisesRegex(ValueError, 'RecompLauncher manifest'):
+            release.verify_bundle(self.root, self.metadata)
+
     def test_wrong_source_and_version_rejected(self):
         with self.assertRaisesRegex(ValueError, 'source or version'):
             release.verify_bundle(self.root, {**self.metadata, 'commit': '0' * 40})
@@ -104,6 +136,10 @@ class PrebuiltReleaseTests(unittest.TestCase):
         output = self.root / 'multi'; output.mkdir()
         archive = package.package(self.launcher, runtimes, output / 'bundle', self.version)
         self.assertEqual(release.verify_bundle(output, self.metadata)[0], archive)
+        with zipfile.ZipFile(archive) as z:
+            profile = z.read('recomplauncher.json')
+        self.assertEqual(profile, (package.ROOT / 'recomplauncher.json').read_text(encoding='utf-8').encode())
+        self.assertEqual(json.loads(profile)['inputs'][0]['check']['ids'], ['NJFE', 'NJFP', 'NJFJ'])
 
     def test_each_single_revision_roundtrip(self):
         for code in ('pal', 'jpn'):
