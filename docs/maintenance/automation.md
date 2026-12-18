@@ -2,8 +2,9 @@
 
 The local supervisor in `scripts/autonomy/` owns durable jobs, prerequisites,
 leases, heartbeats, attempts, and sealed results. Its mutable state belongs in
-ignored `tools/private/autonomy/`; the operational ledger is in the original
-checkout ([location](../planning/autonomy-progress-guard.md#production-ledger)).
+ignored `tools/private/autonomy/`. In the main checkout this junction resolves
+to the [active Desktop ledger](../planning/autonomy-progress-guard.md#production-ledger).
+Investigations from the lost D: ledger remain unavailable.
 Read [AGENTS.md](../../AGENTS.md) before running automated project work.
 
 ## Mandatory guard
@@ -77,5 +78,10 @@ All agent-launched validation still runs through the supervisor; test fixtures
 must not mutate the production ledger.
 
 ### Private investigation storage
+
+The owner authorized the Desktop for the replacement ledger and the private
+RecompLauncher checks on 2026-12-18 UTC. Preserve that ledger and its counters.
+The [recovery record](../development/issues/production-ledger-unavailable.md)
+explains the limits on historical work.
 
 Owner instruction (2026-10-12): keep new large experiment output, replay captures and private evidence on D:, under `D:/JFG-private/<investigation>`. Preserve source and the existing production guard ledger locations. Relocating retained evidence requires verified copies and stable references; high-refresh history uses directory junctions and per-file SHA-256 manifests. A storage move never creates a new investigation budget or replaces the operational ledger.
